@@ -1,0 +1,10 @@
+{
+  "name": "design-kit",
+  "displayName": "Design Kit",
+  "description": "Kit UI/UX anti « AI slop » : DESIGN.md (tokens OKLCH vérifiés), audit d'interface en 5 modules, et une équipe de 5 agents design pour les gros chantiers.",
+  "author": { "name": "DJACKu" },
+  "homepage": "https://github.com/DJACKu/design-kit",
+  "repository": "https://github.com/DJACKu/design-kit",
+  "license": "MIT",
+  "keywords": ["design", "ui", "ux", "audit", "oklch", "accessibility"]
+}

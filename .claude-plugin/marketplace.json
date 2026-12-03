@@ -1,0 +1,12 @@
+{
+  "name": "design-kit",
+  "owner": { "name": "DJACKu" },
+  "description": "Kit UI/UX pour Claude Code : DESIGN.md, audit d'interface et agents design.",
+  "plugins": [
+    {
+      "name": "design-kit",
+      "source": "./",
+      "description": "Kit UI/UX anti « AI slop » : DESIGN.md, audit d'interface et agents design."
+    }
+  ]
+}
