@@ -1,0 +1,195 @@
+{
+  "$comment": "Profils par type de produit. Ils bornent l'adaptation des palettes de la bibliothèque (clarté, chroma, teintes) et guident le choix. Ce sont des tendances de métier, pas des obligations : Claude peut s'en écarter s'il l'explique. Teintes en degrés OKLCH (≈ 25 rouge, 60 orange, 90 jaune, 145 vert, 200 bleu-vert, 255 bleu, 300 violet, 350 rose).",
+  "version": 1,
+  "types": [
+    {
+      "id": "saas",
+      "textures": ["film-grain"],
+      "name": "SaaS, outil, dashboard",
+      "examples": "outil B2B, back-office, gestion de projet, CRM, analytics",
+      "intent": "Operate",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.3, "gradientMax": 0.97, "darkCanvas": 0.18 },
+      "chroma": { "accentMin": 0.12, "accentMax": 0.18, "neutralMax": 0.012 },
+      "hues": {
+        "prefer": [[200, 270, "bleus et bleu-vert : sérieux, lisible, se marie avec les statuts"], [140, 175, "verts profonds : croissance, calme"]],
+        "avoid": [[285, 320, "violet saturé en dégradé : le cliché « IA générique »"]]
+      },
+      "structures": ["monochrome + accent", "analogue"],
+      "texture": "aucune dans l'app ; grain discret possible sur connexion et pages marketing",
+      "gradient": "pages marketing et écran de connexion uniquement",
+      "principles": [
+        "L'interface est un outil : les neutres font 95 % du travail, un seul accent porte l'action.",
+        "Les statuts (succès, alerte, erreur) doivent rester instantanément reconnaissables : l'accent s'en écarte.",
+        "Les données se lisent longtemps : pas de fond saturé, pas de texture derrière un tableau."
+      ]
+    },
+    {
+      "id": "voyage",
+      "textures": ["contour-bands", "hatching", "wave-lines", "film-grain"],
+      "name": "Voyage, tourisme, itinéraires",
+      "examples": "planificateur de voyage, guide, réservation, carnet de route",
+      "intent": "Experience + Operate",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.42, "gradientMax": 0.97, "darkCanvas": 0.2 },
+      "chroma": { "accentMin": 0.08, "accentMax": 0.16, "neutralMax": 0.014 },
+      "neutralLightHues": [55, 95],
+      "hues": {
+        "prefer": [[180, 235, "mer, lagon, ciel"], [30, 75, "soleil, terre cuite, sable chaud"], [120, 160, "végétation, randonnée"]],
+        "avoid": [[290, 330, "violets et magentas : peu associés au voyage, concurrencent les photos"]]
+      },
+      "structures": ["opposition", "analogue"],
+      "texture": "discrète, liée à la carte : bandes de contour (topographie), hachures (gravure de carte), grain",
+      "gradient": "ciel ou lumière du jour : hero, couverture de voyage, état vide ; jamais sur la carte",
+      "principles": [
+        "Les photos de destination sont la vraie couleur de l'app : fonds chauds et peu saturés pour qu'elles ressortent.",
+        "Opposition naturelle mer / soleil : un accent froid et un accent chaud rare, comme le jour et le crépuscule.",
+        "Pas de noir : même le mode sombre évoque une nuit en ville ou un ciel de fin de journée, pas un écran éteint."
+      ]
+    },
+    {
+      "id": "social",
+      "textures": ["halftone", "film-grain", "ring-halftone", "diamond-dots"],
+      "name": "Réseau social, communauté",
+      "examples": "fil d'actualité, partage de photos ou de recettes, profils, messagerie",
+      "intent": "Experience",
+      "mode": "both",
+      "lightness": { "gradientMin": 0.38, "gradientMax": 0.92, "darkCanvas": 0.17 },
+      "chroma": { "accentMin": 0.13, "accentMax": 0.21, "neutralMax": 0.01 },
+      "hues": {
+        "prefer": [[0, 60, "rouges, corail, orange : énergie, chaleur humaine"], [330, 360, "roses : sociabilité"], [190, 260, "bleus : confiance, conversation"]],
+        "avoid": []
+      },
+      "structures": ["monochrome + accent", "opposition"],
+      "texture": "aucune dans le fil ; libre sur l'onboarding, l'en-tête de profil, les écrans de partage",
+      "gradient": "petites surfaces signature : anneau de story, badge, bouton de création, carte de partage",
+      "principles": [
+        "Le contenu des membres (photos, textes) porte la couleur : les neutres doivent presque disparaître.",
+        "Un accent unique, vif et reconnaissable au premier coup d'œil : c'est l'identité de la marque dans un fil chargé.",
+        "Le mode sombre est très utilisé le soir : il doit être aussi soigné que le clair, sans tomber au noir pur."
+      ]
+    },
+    {
+      "id": "food-drink",
+      "textures": ["film-grain", "mezzotint", "halftone", "engraving", "fluted-glass"],
+      "name": "Cuisine, restaurant, bar, recettes",
+      "examples": "carnet de recettes, carte de bar, réservation de restaurant, livraison",
+      "intent": "Experience",
+      "mode": "both",
+      "lightness": { "gradientMin": 0.3, "gradientMax": 0.95, "darkCanvas": 0.18 },
+      "chroma": { "accentMin": 0.08, "accentMax": 0.17, "neutralMax": 0.016 },
+      "neutralLightHues": [50, 95],
+      "hues": {
+        "prefer": [[20, 95, "couleurs qui ouvrent l'appétit : tomate, ambre, miel, laiton, whisky"], [120, 165, "herbes, gin, fraîcheur"]],
+        "avoid": [[230, 300, "bleus et violets en grande surface autour des plats : coupent l'appétit (sauf ambiance de bar de nuit assumée)"]]
+      },
+      "structures": ["analogue", "opposition"],
+      "texture": "imprimés de carte et de menu : grain papier, trame, gravure",
+      "gradient": "fonds de photo absente, catégories (alcool, cuisine), en-têtes",
+      "principles": [
+        "La photo du plat ou du verre d'abord : neutres chauds, jamais grisâtres.",
+        "Ambiance de lieu : un bar de nuit peut être sombre, mais sombre teinté (bois, cuir, bleu nuit), pas noir.",
+        "Les couleurs de catégorie (alcool, cuisine du monde) sont du contenu : elles restent à part de l'interface."
+      ]
+    },
+    {
+      "id": "ecommerce",
+      "textures": ["film-grain"],
+      "name": "E-commerce, boutique",
+      "examples": "boutique en ligne, marketplace, fiche produit, panier",
+      "intent": "Persuade + Operate",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.4, "gradientMax": 0.97, "darkCanvas": 0.19 },
+      "chroma": { "accentMin": 0.12, "accentMax": 0.2, "neutralMax": 0.01 },
+      "hues": { "prefer": [], "avoid": [] },
+      "structures": ["monochrome + accent"],
+      "texture": "aucune autour des produits ; possible en bandeau de campagne",
+      "gradient": "bandeaux de campagne et de collection",
+      "principles": [
+        "Les produits ne doivent jamais changer de couleur à l'écran : fonds quasi neutres.",
+        "Le bouton d'achat est le seul élément vif ; le rouge est réservé aux prix barrés et aux erreurs."
+      ]
+    },
+    {
+      "id": "fintech",
+      "textures": ["film-grain"],
+      "name": "Finance, banque, paiement",
+      "examples": "banque en ligne, budget, investissement, facturation",
+      "intent": "Operate",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.32, "gradientMax": 0.96, "darkCanvas": 0.18 },
+      "chroma": { "accentMin": 0.1, "accentMax": 0.16, "neutralMax": 0.01 },
+      "hues": {
+        "prefer": [[150, 200, "verts et bleu-vert : croissance, sérénité"], [240, 275, "bleus profonds : confiance"]],
+        "avoid": [[15, 40, "rouge en accent : se confond avec une perte ou une erreur"]]
+      },
+      "structures": ["monochrome + accent", "analogue"],
+      "texture": "aucune dans l'app ; carte bancaire et marketing seulement",
+      "gradient": "carte bancaire, solde principal, marketing",
+      "principles": [
+        "Gains et pertes (vert / rouge) sont des statuts : l'accent de marque ne doit ressembler à aucun des deux.",
+        "La sobriété rassure : chroma modérée, pas d'effet."
+      ]
+    },
+    {
+      "id": "editorial",
+      "textures": ["engraving", "hatching", "halftone", "film-grain"],
+      "name": "Média, blog, documentation",
+      "examples": "magazine, newsletter, docs techniques, base de connaissances",
+      "intent": "Read",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.3, "gradientMax": 0.97, "darkCanvas": 0.18 },
+      "chroma": { "accentMin": 0.08, "accentMax": 0.15, "neutralMax": 0.014 },
+      "neutralLightHues": [60, 95],
+      "hues": { "prefer": [[60, 95, "papier et encre chaude"], [20, 45, "rouge éditorial pour les liens et rubriques"]], "avoid": [] },
+      "structures": ["monochrome + accent", "analogue"],
+      "texture": "héritage de l'imprimé : gravure, hachures, trame, uniquement en en-tête ou illustration",
+      "gradient": "rare : en-têtes de rubrique",
+      "principles": ["Papier et encre : fond chaud, texte très foncé, un seul accent pour les liens.", "Le confort de lecture prime sur l'effet."]
+    },
+    {
+      "id": "portfolio",
+      "name": "Portfolio, agence, créatif",
+      "examples": "portfolio, studio, événement, lancement",
+      "intent": "Experience",
+      "mode": "both",
+      "lightness": { "gradientMin": 0.2, "gradientMax": 0.97, "darkCanvas": 0.15 },
+      "chroma": { "accentMin": 0.08, "accentMax": 0.22, "neutralMax": 0.016 },
+      "hues": { "prefer": [], "avoid": [] },
+      "structures": ["opposition", "analogue", "neutre"],
+      "texture": "libre, une seule famille",
+      "gradient": "libre",
+      "principles": ["C'est le seul type où une DA très typée ou très sombre est un atout.", "Une signature forte, appliquée avec constance."]
+    },
+    {
+      "id": "sante",
+      "textures": ["film-grain", "wave-lines"],
+      "name": "Santé, bien-être",
+      "examples": "suivi de santé, méditation, sport, prise de rendez-vous",
+      "intent": "Operate",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.5, "gradientMax": 0.97, "darkCanvas": 0.2 },
+      "chroma": { "accentMin": 0.06, "accentMax": 0.13, "neutralMax": 0.012 },
+      "hues": { "prefer": [[150, 230, "verts d'eau et bleus doux : calme, soin"], [20, 60, "pêche et corail doux : chaleur, bien-être"]], "avoid": [[15, 35, "rouge vif en accent : alarme"]] },
+      "structures": ["analogue", "monochrome + accent"],
+      "texture": "très discrète (grain doux) ou aucune",
+      "gradient": "doux et clair : en-tête, écran de progression",
+      "principles": ["Rien d'agressif : chroma basse, contrastes francs mais couleurs apaisées.", "Le rouge reste réservé aux vraies alertes."]
+    },
+    {
+      "id": "education",
+      "textures": ["halftone", "triangle-dots", "film-grain"],
+      "name": "Éducation, apprentissage",
+      "examples": "cours en ligne, quiz, suivi scolaire",
+      "intent": "Operate + Experience",
+      "mode": "light-first",
+      "lightness": { "gradientMin": 0.45, "gradientMax": 0.97, "darkCanvas": 0.19 },
+      "chroma": { "accentMin": 0.12, "accentMax": 0.19, "neutralMax": 0.012 },
+      "hues": { "prefer": [], "avoid": [] },
+      "structures": ["monochrome + accent", "opposition"],
+      "texture": "possible sur les illustrations et les écrans de réussite",
+      "gradient": "écrans de réussite, en-têtes de cours",
+      "principles": ["Encourageant sans être enfantin : un accent franc, des neutres clairs.", "Les couleurs par matière sont du contenu, à la même clarté pour rester lisibles."]
+    }
+  ]
+}

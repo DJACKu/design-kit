@@ -145,20 +145,107 @@ function statusHues(accentH) {
   return out;
 }
 
+// ---------- Types de produit ----------
+const TYPES = join(ROOT, "data", "product-types.json");
+function loadType(id) {
+  if (!id) return null;
+  const all = JSON.parse(readFileSync(TYPES, "utf8")).types;
+  const t = all.find((x) => x.id === id);
+  if (!t) die(`Type inconnu : ${id}. Types : ${all.map((x) => x.id).join(", ")}`);
+  return t;
+}
+const inRange = (h, [a, b]) => (a <= b ? h >= a && h <= b : h >= a || h <= b);
+const distToRange = (h, [a, b]) => (inRange(h, [a, b]) ? 0 : Math.min(Math.abs(hueDelta(h, a)), Math.abs(hueDelta(h, b))));
+
+/** Adéquation d'une palette à un type de produit (plus haut = mieux). */
+function typeFit(pr, type) {
+  let s = 0;
+  const why = [];
+  if (type.structures.some((st) => st.startsWith(pr.family) || (st === "monochrome + accent" && pr.family === "analogue"))) { s += 2; why.push(`structure ${pr.family}`); }
+  const aH = pr.lch[pr.iAccent][2];
+  if (type.hues.prefer.length) {
+    const d = Math.min(...type.hues.prefer.map((r) => distToRange(aH, r)));
+    s += d === 0 ? 2 : d < 30 ? 1 : 0;
+    if (d === 0) why.push("teinte d'accent dans les teintes du métier");
+  }
+  if (type.hues.avoid.some((r) => inRange(aH, r))) { s -= 3; why.push("teinte d'accent à éviter pour ce métier"); }
+  if (pr.cMax >= type.chroma.accentMin * 0.7) s += 1;
+  return { score: s, why };
+}
+
+/**
+ * Adapte une rampe au type de produit au lieu de la copier :
+ * - teinte : toutes les teintes tournent ensemble (les relations de la palette sont gardées) pour amener l'accent
+ *   sur targetHue, ou dans la plage de teintes du métier la plus proche si l'accent tombe dans une teinte à éviter ;
+ * - clarté : la rampe est ramenée dans les bornes du type (plus de quasi-noir pour un site de voyage) ;
+ * - chroma : l'accent est ramené dans la plage du type, les arrêts neutres restent neutres.
+ */
+/** Arrêt chromatique dont la teinte est la plus proche de h, et l'écart. */
+function nearestStop(pr, h) {
+  const c = pr.lch.map((x, i) => ({ i, H: x[2], C: x[1] })).filter((x) => x.C > 0.03);
+  if (!c.length) return { i: pr.iAccent, d: 180 };
+  const best = c.sort((a, b) => Math.abs(hueDelta(a.H, h)) - Math.abs(hueDelta(b.H, h)))[0];
+  return { i: best.i, d: Math.abs(hueDelta(best.H, h)) };
+}
+
+function adaptRamp(stops, type, targetHue, maxRot = 45) {
+  const pr = profile(stops);
+  const aH = pr.lch[pr.iAccent][2];
+  let rot = 0;
+  if (targetHue !== null && targetHue !== undefined) {
+    // On aligne l'arrêt le plus proche de la cible, et on plafonne la rotation : au-delà, la logique de lumière
+    // de la palette (ombres froides, lumières chaudes) se casse. Mieux vaut choisir une autre palette.
+    const ref = pr.lch[nearestStop(pr, targetHue).i][2];
+    rot = Math.max(-maxRot, Math.min(maxRot, hueDelta(ref, targetHue)));
+  }
+  else if (type.hues.avoid.some((r) => inRange(aH, r)) && type.hues.prefer.length) {
+    const best = type.hues.prefer.map((r) => { const mid = (r[0] + r[1]) / 2; return { mid, d: Math.abs(hueDelta(aH, mid)) }; }).sort((a, b) => a.d - b.d)[0];
+    rot = hueDelta(aH, best.mid);
+  }
+  const Lmin = Math.min(...pr.L), Lmax = Math.max(...pr.L);
+  const { gradientMin: gMin, gradientMax: gMax } = type.lightness;
+  const newMin = Math.max(gMin, Lmin), newMax = Math.min(gMax, Math.max(Lmax, newMin + 0.3));
+  const remapL = (L) => (Lmax - Lmin < 0.01 ? L : newMin + ((L - Lmin) / (Lmax - Lmin)) * (newMax - newMin));
+  const target = Math.min(type.chroma.accentMax, Math.max(type.chroma.accentMin, pr.cMax));
+  const f = pr.cMax > 0.03 ? target / pr.cMax : 1;
+  const out = pr.lch.map(([L, C, H]) => {
+    const L2 = r3(remapL(L));
+    const C2 = C >= 0.03 ? C * f : Math.min(C, 0.03);
+    const H2 = Math.round((H + rot + 360) % 360);
+    return fmt(L2, fitGamut(L2, C2, H2), H2);
+  });
+  return { stops: out, rot: Math.round(rot), lFrom: [Lmin, Lmax], lTo: [newMin, newMax], cFactor: f };
+}
+
 /** Dérive les tokens UI (light + dark) d'une rampe, avec accent éventuellement imposé. */
-function deriveTokens(stops, brand) {
+function deriveTokens(stops, brand, type) {
   const pr = profile(stops);
   const dark = pr.lch[pr.iDark], light = pr.lch[pr.iLight];
   let [aL, aC, aH] = pr.lch[pr.iAccent];
   let accentNote = "arrêt le plus chromatique de la rampe";
   if (brand) { const b = parseColor(brand); if (!b) die(`Couleur de marque illisible : ${brand}`); [aL, aC, aH] = b.lch; accentNote = "couleur de marque"; }
-  else if (aC < 0.04) { aH = dark[2]; aC = Math.max(aC, 0.03); accentNote = "palette neutre : accent « encre », peu chromatique"; }
-  aC = Math.min(aC, 0.2); aH = Math.round(aH);
+  else if (aC < 0.04 && !type) { aH = dark[2]; aC = Math.max(aC, 0.03); accentNote = "palette neutre : accent « encre », peu chromatique"; }
+  else if (type) {
+    // Hors marque, la chroma de l'accent suit le type de produit (un réseau social veut un accent plus franc qu'un outil de santé).
+    const c0 = aC;
+    aC = Math.min(type.chroma.accentMax, Math.max(type.chroma.accentMin, aC));
+    if (c0 < 0.04) aH = pr.lch.filter((x) => x[1] >= 0.02).sort((a, b) => b[1] - a[1])[0]?.[2] ?? dark[2];
+    if (Math.abs(c0 - aC) > 0.005) accentNote = `arrêt le plus chromatique, chroma ramenée à ${aC.toFixed(2)} pour le type « ${type.name} »`;
+  }
+  aC = Math.min(aC, 0.22); aH = Math.round(aH);
 
-  const nLightH = Math.round(light[1] > 0.006 ? light[2] : dark[2]);
+  let nLightH = Math.round(light[1] > 0.006 ? light[2] : dark[2]);
+  // Certains métiers veulent des fonds clairs chauds (photos de voyage, plats, papier) : on ramène la teinte du fond dans cette plage.
+  if (type?.neutralLightHues && !inRange(nLightH, type.neutralLightHues)) {
+    const [a, b] = type.neutralLightHues;
+    nLightH = Math.abs(hueDelta(nLightH, a)) < Math.abs(hueDelta(nLightH, b)) ? a : b;
+  }
   const nDarkH = Math.round(dark[1] > 0.006 ? dark[2] : light[2]);
   const tint = (c, lo, hi) => r3(Math.min(hi, Math.max(lo, c)));
-  const lc = tint(light[1] * 0.5, 0.003, 0.01), dc = tint(dark[1] * 0.4, 0.005, 0.016);
+  const nMax = type?.chroma.neutralMax ?? 0.01;
+  // Neutres sombres un peu plus teintés : un fond sombre teinté se lit « nuit », un fond gris se lit « noir ».
+  const lc = tint(Math.max(light[1] * 0.5, type?.neutralLightHues ? 0.008 : 0), 0.003, Math.min(nMax, 0.014)), dc = tint(dark[1] * 0.5, 0.008, Math.max(0.018, nMax));
+  const dBase = type?.lightness.darkCanvas ?? 0.18;
 
   // ----- Light -----
   const N = (L, C, H) => [L, fitGamut(L, C, H), H];
@@ -190,7 +277,7 @@ function deriveTokens(stops, brand) {
   for (const [k, C] of [["success", 0.14], ["warning", 0.12], ["danger", 0.19]]) { const s = stat(sh[k], C); lightTokens[`--status-${k}`] = fmt(s[0], s[1], sh[k]); }
 
   // ----- Dark -----
-  const Ds = { canvas: N(0.14, dc, nDarkH), surface: N(0.17, r3(dc * 1.1), nDarkH), subtle: N(0.2, r3(dc * 1.2), nDarkH), elevated: N(0.23, r3(dc * 1.2), nDarkH) };
+  const Ds = { canvas: N(dBase, dc, nDarkH), surface: N(r3(dBase + 0.03), r3(dc * 1.1), nDarkH), subtle: N(r3(dBase + 0.06), r3(dc * 1.2), nDarkH), elevated: N(r3(dBase + 0.09), r3(dc * 1.2), nDarkH) };
   const dLin = Object.values(Ds).map((x) => linOf(...x));
   const lcd = tint(light[1] * 0.3, 0.003, 0.01);
   const dText = (L0) => solveL(nLightH, lcd, L0, 1, (L, c) => minOn(linOf(L, c, nLightH), dLin) >= T);
@@ -244,12 +331,17 @@ function bandedCss(id, stops, bands = 12) {
   return `--gradient-${id}-banded: linear-gradient(180deg, ${parts.join(", ")});`;
 }
 
-function effectInfo(p) {
+function effectInfo(p, type) {
   const t = p.effect?.type;
-  if (!t) return { cls: null, note: "aucun effet" };
-  if (CSS_EFFECTS.includes(t)) return { cls: `fx-${t}`, note: `.fx .fx-${t}` };
-  const fb = CANVAS_FALLBACK[t];
-  return { cls: fb ? `fx-${fb}` : null, note: `« ${t} » demande un canvas ; équivalent CSS le plus proche : .fx-${fb}` };
+  const css = t ? (CSS_EFFECTS.includes(t) ? t : CANVAS_FALLBACK[t]) : null;
+  // Le type de produit a ses textures : une texture d'écran CRT n'a rien à faire sur un site de voyage.
+  if (type?.textures?.length && (!css || !type.textures.includes(css))) {
+    const pick = type.textures[0];
+    return { cls: `fx-${pick}`, type: pick, note: `.fx .fx-${pick} (texture du type « ${type.name} »${t ? `, à la place de « ${t} »` : ""})` };
+  }
+  if (!t) return { cls: null, type: null, note: "aucun effet" };
+  if (CSS_EFFECTS.includes(t)) return { cls: `fx-${t}`, type: t, note: `.fx .fx-${t}` };
+  return { cls: css ? `fx-${css}` : null, type: css, note: `« ${t} » demande un canvas ; équivalent CSS le plus proche : .fx-${css}` };
 }
 
 function tokensBlock(t) {
@@ -270,7 +362,7 @@ function getStops(lib) {
 const slug = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /** Classement des palettes pour une marque donnée. */
-function rank(lib, brand) {
+function rank(lib, brand, type) {
   const b = brand ? parseColor(brand) : null;
   return lib.map((p) => {
     const pr = profile(p.stops);
@@ -280,7 +372,8 @@ function rank(lib, brand) {
       const dist = Math.min(...pr.lch.filter((x) => x[1] > 0.03).map((x) => Math.abs(hueDelta(x[2], bh))), 180);
       score = dist; // plus petit = la marque « appartient » déjà à la palette
     }
-    return { p, pr, score };
+    const fit = type ? typeFit(pr, type) : { score: 0, why: [] };
+    return { p, pr, score: score - fit.score * 15, dist: score, fit };
   }).sort((x, y) => x.score - y.score);
 }
 
@@ -289,7 +382,7 @@ function diverse(ranked, n, hasBrand) {
   const out = [];
   const take = (r) => { if (r && !out.includes(r) && out.length < n) out.push(r); };
   // Avec une marque, seules les palettes qui contiennent déjà une teinte proche (≤ 45°) passent en priorité.
-  const pool = hasBrand ? ranked.filter((r) => r.score <= 45) : ranked;
+  const pool = hasBrand ? ranked.filter((r) => (r.dist ?? r.score) <= 45) : ranked;
   for (const fam of ["analogue", "opposition", "neutre"]) take(pool.find((r) => r.pr.family === fam && !out.some((o) => o.pr.family === fam)));
   for (const r of pool) take(r);
   for (const r of ranked) take(r);
@@ -310,7 +403,7 @@ function mockCard(title, tok, mode) {
 
 function proposalCard(it, darkFirst, notes) {
   const sw = it.stops.map((s) => `<span style="background:${s}" title="${s}"></span>`).join("");
-  const src = it.effect?.type === "contour-bands" ? bandedCss(it.id, it.stops) : it.gradient;
+  const src = it.fx.type === "contour-bands" ? bandedCss(it.id, it.stops) : it.gradient;
   const grad = src.replace(/^--gradient-[\w-]+: /, "").replace(/;$/, "");
   const darkInk = it.profile.L[0] > 0.7 ? " fx--ink-dark" : "";
   const fx = it.fx.cls ? `fx ${it.fx.cls}${darkInk}` : "fx";
@@ -318,7 +411,7 @@ function proposalCard(it, darkFirst, notes) {
   const note = notes[it.id] ? `<p class="note">${esc(notes[it.id])}</p>` : "";
   return `<article><header><h3>${esc(it.name)}</h3><p>${esc(it.label)}</p></header>${note}
 <div class="${fx} hero" style="--fx-gradient:${grad}"><span>${esc(it.name)}</span></div>
-<div class="sw">${sw}</div>
+<div class="sw">${sw}</div>${it.sourceStops ? `<p class="meta">D'après « ${esc(it.name)} » :</p><div class="sw src">${it.sourceStops.map((s) => `<span style="background:${s}"></span>`).join("")}</div>` : ""}
 <p class="meta">Structure : ${it.profile.family} · ${esc(it.fx.note)}${it.highlight ? ` · accent secondaire rare : ${it.highlight.light}` : ""}</p>
 ${cards}
 <p class="meta ${it.check.failures ? "ko" : "ok"}">${it.check.failures ? `${it.check.failures} échec(s) de contraste` : "Contrastes vérifiés : tout passe"}</p></article>`;
@@ -350,7 +443,7 @@ header h3{margin:0;font-size:16px}header p{margin:0 0 12px;color:#71717a;font-si
 .note{font-size:14px;color:#27272a;background:#f4f4f5;border-radius:8px;padding:8px 10px;margin:0 0 10px}
 .hero{height:170px;border-radius:8px;display:flex;align-items:end;padding:12px}
 .hero span{font-weight:600;font-size:22px;letter-spacing:-.02em;color:#fff;text-shadow:0 1px 12px rgb(0 0 0/.35)}
-.sw{display:flex;height:20px;margin:8px 0;border-radius:4px;overflow:hidden}.sw span{flex:1}
+.sw{display:flex;height:20px;margin:8px 0;border-radius:4px;overflow:hidden}.sw span{flex:1}.sw.src{height:8px;margin-top:2px;opacity:.85}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}.chip{font-size:12px;color:#3f3f46;display:inline-flex;align-items:center;gap:4px}.chip i{width:14px;height:14px;border-radius:4px;display:inline-block;border:1px solid #0001}
 .meta{font-size:12px;color:#52525b;margin:6px 0}.ok{color:#15803d}.ko{color:#b91c1c}
 .mock{background:var(--bg-canvas);color:var(--text-primary);border-radius:8px;padding:14px;margin-top:10px;border:1px solid var(--border-default)}
@@ -441,15 +534,29 @@ if (cmd === "rules") {
   console.log(notes.length ? notes.map((n) => `- ${n}`).join("\n") : "- Conforme aux règles de la bibliothèque.");
 } else if (cmd === "suggest") {
   const n = +(args.n || 3);
-  const picks = diverse(rank(lib, args.brand), n, !!args.brand);
-  const res = picks.map(({ p, pr }) => ({ id: p.id, name: p.name, origin: p.origin, family: pr.family, stops: p.stops, effect: p.effect?.type || null }));
+  const type = loadType(args.type);
+  // Avec un type (sans marque), le classement suit l'adéquation au métier ; avec une marque, la proximité de teinte.
+  const picks = type && !args.brand ? rank(lib, null, type).slice(0, n) : diverse(rank(lib, args.brand, type), n, !!args.brand);
+  const res = picks.map(({ p, pr, fit }) => ({ id: p.id, name: p.name, origin: p.origin, family: pr.family, stops: p.stops, effect: p.effect?.type || null, fit: fit?.why || [] }));
   if (args.json) console.log(JSON.stringify(res, null, 2));
-  else res.forEach((r) => console.log(`${r.id.padEnd(18)} ${r.family.padEnd(13)} ${r.origin.padEnd(5)} ${r.stops.join(" ")}  ${r.effect || ""}`));
+  else res.forEach((r) => console.log(`${r.id.padEnd(18)} ${r.family.padEnd(13)} ${r.origin.padEnd(5)} ${r.stops.join(" ")}  ${r.effect || ""}${r.fit.length ? `  [${r.fit.join(", ")}]` : ""}`));
+} else if (cmd === "types") {
+  const all = JSON.parse(readFileSync(TYPES, "utf8")).types;
+  if (args.json) console.log(JSON.stringify(all, null, 2));
+  else all.forEach((t) => console.log(`${t.id.padEnd(12)} ${t.name} — ${t.mode}, sombre à L ${t.lightness.darkCanvas}, dégradé L ${t.lightness.gradientMin}–${t.lightness.gradientMax}, accent C ${t.chroma.accentMin}–${t.chroma.accentMax}`));
 } else if (cmd === "tokens") {
-  const p = getStops(lib);
-  const tok = deriveTokens(p.stops, args.brand);
+  const p0 = getStops(lib);
+  const type = loadType(args.type);
+  let p = p0;
+  if (type) {
+    const bh = args.brand ? parseColor(args.brand)?.lch[2] : args.hue !== undefined ? +args.hue : null;
+    const ad = adaptRamp(p0.stops, type, bh);
+    p = { ...p0, stops: ad.stops };
+    console.log(`/* Adaptée au type « ${type.name} » : teinte ${ad.rot >= 0 ? "+" : ""}${ad.rot}°, clarté ${ad.lFrom.map((x) => x.toFixed(2)).join("–")} → ${ad.lTo.map((x) => x.toFixed(2)).join("–")}, chroma ×${ad.cFactor.toFixed(2)} */`);
+  }
+  const tok = deriveTokens(p.stops, args.brand, type);
   const chk = verify(tok);
-  const fx = effectInfo(p);
+  const fx = effectInfo(p, type);
   console.log(`/* ${p.name} — famille ${tok.profile.family} ; accent : ${tok.accentNote} */`);
   console.log(`:root {\n${tokensBlock(tok.light)}\n}\n\n.dark {\n${tokensBlock(tok.dark)}\n}\n`);
   console.log(`/* Dégradé signature (surfaces décoratives uniquement) */\n:root {\n  ${gradientCss(p.id, p.stops, tok.profile.family)}\n  ${bandedCss(p.id, p.stops)}\n}`);
@@ -467,18 +574,56 @@ if (cmd === "rules") {
   let keep = [], brk = [];
   if (args.keep || args.break) { keep = args.keep ? byId(args.keep) : []; brk = args.break ? byId(args.break) : []; }
   else if (args.ids) (args.brand ? keep : brk).push(...byId(args.ids));
+  // Teintes de la DA actuelle (accent, fond teinté, couleurs de rôle) : servent à éloigner les ruptures.
+  const cur = [];
+  if (args.current) {
+    const v = themes(readFileSync(args.current, "utf8"))[0].vars;
+    for (const k of Object.keys(v)) if (/^--(accent-(solid|fill)|bg-canvas|[\w-]+-solid)$/.test(k) && !k.startsWith("--status-")) {
+      const c = parseColor(v[k]); if (c && c.lch[1] >= (k === "--bg-canvas" ? 0.02 : 0.03)) cur.push(c.lch[2]);
+    }
+  }
+  if (args.brand && parseColor(args.brand)) cur.push(parseColor(args.brand).lch[2]);
+  const type = loadType(args.type);
+  if (args.keep || args.break || args.ids) { /* listes explicites, traitées plus haut */ }
+  else if (type) {
+    // Avec un type : on classe par adéquation au métier, puis on ADAPTE (teinte, clarté, chroma) au lieu de copier.
+    const pool = lib.map((p) => ({ p, pr: profile(p.stops) })).filter((x) => x.pr.family !== "neutre" || type.structures.includes("neutre"))
+      .map((x) => ({ ...x, fit: typeFit(x.pr, type).score }));
+    // Palette la plus proche d'une teinte cible : écart de l'arrêt le plus proche, corrigé par l'adéquation au métier.
+    const closest = (h, exclude) => pool.filter((x) => !exclude.includes(x.p))
+      .map((x) => ({ ...x, d: nearestStop(x.pr, h).d })).sort((a, b) => (a.d - a.fit * 8) - (b.d - b.fit * 8))[0];
+    if (args.brand) {
+      const bh = parseColor(args.brand).lch[2];
+      for (let i = 0; i < 2; i++) { const x = closest(bh, keep); if (x) keep.push(x.p); }
+    }
+    // Ruptures : d'abord des teintes cibles (teintes du métier les plus éloignées de la DA actuelle, écartées entre elles),
+    // puis la palette la plus proche de chacune.
+    const cands = [];
+    for (const [a, b] of type.hues.prefer) { const span = (b - a + 360) % 360; for (let i = 0; i <= 4; i++) cands.push(Math.round((a + (span * i) / 4) % 360)); }
+    if (!cands.length) for (let h = 0; h < 360; h += 30) cands.push(h);
+    const allowed = cands.filter((h) => !type.hues.avoid.some((r) => inRange(h, r)));
+    const targets = [];
+    const away = (h) => Math.min(180, ...[...cur, ...targets].map((u) => Math.abs(hueDelta(h, u))));
+    while (targets.length < 3 && allowed.length) {
+      const h = [...allowed].sort((x, y) => away(y) - away(x))[0];
+      if (away(h) < 50) break;
+      targets.push(h);
+    }
+    // Si la DA actuelle occupe déjà les teintes typiques du métier, la rupture va chercher ailleurs sur le cercle
+    // (hors teintes à éviter) : c'est justement ce qui en fait une rupture.
+    const circle = [];
+    for (let h = 0; h < 360; h += 15) if (!type.hues.avoid.some((r) => inRange(h, r))) circle.push(h);
+    while (targets.length < 2 && circle.length) {
+      const h = [...circle].sort((x, y) => away(y) - away(x))[0];
+      if (away(h) < 35) break;
+      targets.push(h);
+    }
+    args._targets = targets;
+    for (const h of targets) { const x = closest(h, [...keep, ...brk]); if (x) brk.push(x.p); }
+  }
   else {
     const ranked = rank(lib, args.brand);
     keep = args.brand ? diverse(ranked, 2, true).map((x) => x.p) : [];
-    // Rupture = palette dont les teintes sont loin de TOUTE la DA actuelle (accent, fond teinté, couleurs de rôle).
-    const cur = [];
-    if (args.current) {
-      const v = themes(readFileSync(args.current, "utf8"))[0].vars;
-      for (const k of Object.keys(v)) if (/^--(accent-(solid|fill)|bg-canvas|[\w-]+-solid)$/.test(k) && !k.startsWith("--status-")) {
-        const c = parseColor(v[k]); if (c && c.lch[1] >= (k === "--bg-canvas" ? 0.02 : 0.03)) cur.push(c.lch[2]);
-      }
-    }
-    if (args.brand && parseColor(args.brand)) cur.push(parseColor(args.brand).lch[2]);
     const distance = (pr) => {
       const hs = pr.lch.filter((x) => x[1] > 0.03).map((x) => x[2]);
       if (!hs.length || !cur.length) return 0;
@@ -491,10 +636,32 @@ if (cmd === "rules") {
     for (const x of far) if (brk.length < (args.brand ? 2 : 3) && !brk.includes(x.p)) brk.push(x.p);
   }
   const notes = args.notes ? JSON.parse(readFileSync(args.notes, "utf8")) : {};
+  // Teinte cible d'une rupture : dans les teintes du métier, la plus éloignée de la DA actuelle et des ruptures déjà choisies.
+  const used = [...cur];
+  const ruptureHue = (pr) => {
+    const own = pr.lch[pr.iAccent][2];
+    const cands = [own];
+    for (const [a, b] of type?.hues.prefer || []) { const span = (b - a + 360) % 360; for (let i = 0; i <= 4; i++) cands.push((a + (span * i) / 4) % 360); }
+    if (!(type?.hues.prefer || []).length) for (let d = 60; d < 360; d += 30) cands.push((own + d) % 360);
+    const ok = cands.filter((h) => !(type?.hues.avoid || []).some((r) => inRange(h, r)));
+    const score = (h) => (used.length ? Math.min(...used.map((u) => Math.abs(hueDelta(h, u)))) : 180) - (h === own ? 0 : 5);
+    const h = (ok.length ? ok : cands).sort((x, y) => score(y) - score(x))[0];
+    used.push(h);
+    return h;
+  };
   const build = (p, brand) => {
-    const tok = deriveTokens(p.stops, brand);
-    const label = brand ? `Structure « ${p.name} », accent = ta couleur de marque` : `Rupture : palette « ${p.name} » complète, nouvelle direction`;
-    return { ...p, ...tok, label, gradient: gradientCss(p.id, p.stops, tok.profile.family), fx: effectInfo(p), check: verify(tok) };
+    let stops = p.stops, adaptNote = "";
+    if (type) {
+      const pr0 = profile(p.stops);
+      const ti = brk.indexOf(p);
+      const target = brand ? parseColor(brand).lch[2] : (args._targets && ti > -1 && args._targets[ti] !== undefined ? args._targets[ti] : ruptureHue(pr0));
+      const ad = adaptRamp(p.stops, type, target, brand ? 45 : 30);
+      stops = ad.stops;
+      adaptNote = `adaptée au type « ${type.name} » : teinte ${ad.rot >= 0 ? "+" : ""}${ad.rot}°, clarté ${ad.lTo.map((x) => x.toFixed(2)).join("–")}`;
+    }
+    const tok = deriveTokens(stops, brand, type);
+    const label = (brand ? `Structure « ${p.name} », accent = ta couleur de marque` : `Rupture : structure « ${p.name} », nouvelle direction`) + (adaptNote ? ` — ${adaptNote}` : "");
+    return { ...p, stops, sourceStops: type ? p.stops : null, ...tok, label, gradient: gradientCss(p.id, stops, tok.profile.family), fx: effectInfo(p, type), check: verify(tok) };
   };
   const kItems = keep.map((p) => build(p, args.brand)), bItems = brk.map((p) => build(p, null));
   let darkFirst = !!args["dark-first"];

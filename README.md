@@ -56,7 +56,8 @@ Tu peux aussi lancer l'audit sans `DESIGN.md` : le skill le signalera et propose
 
 Une fois `DESIGN.md` en place, tape `/design-kit:explore`. Claude :
 
-1. compare ta palette aux règles apprises sur une bibliothèque de palettes (chroma, température, familles de teintes…) ;
+1. identifie le type de ton produit (SaaS, voyage, réseau social, cuisine et bar, e-commerce, finance, éditorial, portfolio, santé, éducation) et compare ta palette aux règles apprises sur une bibliothèque de palettes ;
+   les propositions partent du métier : la bibliothèque fournit des structures, que Claude **adapte** au type (teintes, clarté sans quasi-noir, chroma, fonds, texture) au lieu de les copier ;
 2. te demande ce que tu veux voir : **Tout** (par défaut), **Fidèles seulement** ou **Ajuster** (corriger sans rien proposer) ;
 3. génère un aperçu HTML avec ta DA actuelle (tous ses thèmes), des propositions **fidèles** (ta couleur de marque garde son rôle, neutres, dégradé et texture changent) et des **ruptures** (nouvelles directions complètes), chacune avec l'endroit de l'app où elle irait, en clair et en sombre, contrastes calculés ;
 4. n'écrit rien dans ton projet avant que tu aies choisi.

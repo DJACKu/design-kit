@@ -25,6 +25,25 @@ Les chiffres cités ici sont ceux de la bibliothèque de départ ; s'ils diverge
 | 7 | **Clarté en arche** | 30 % | Le point le plus lumineux d'un dégradé peut être au milieu (horizon) : utile pour un hero, pas pour une rampe de tokens. |
 | 8 | **Pic de chroma intérieur** | 60 % | La couleur la plus vive est au milieu de la rampe : c'est elle qui devient l'accent. |
 
+Ces règles décrivent un **registre** (dégradés naturels, plutôt poussiéreux), pas une loi pour tout produit. Le type de produit (section 2 bis) dit jusqu'où les appliquer.
+
+## 2 bis. Le type de produit passe avant la bibliothèque
+
+`data/product-types.json` décrit 10 types (SaaS, voyage, réseau social, cuisine et bar, e-commerce, finance, éditorial, portfolio, santé, éducation). Pour chacun : mode par défaut, bornes de clarté des dégradés, clarté du fond sombre, plage de chroma de l'accent, teintes à privilégier ou à éviter (avec la raison), température des fonds clairs, textures autorisées, et des principes en clair.
+
+Ordre de raisonnement :
+
+1. **Le métier** : qu'est-ce que les couleurs doivent faire pour ce produit ? (faire ressortir des photos de voyage, rendre un accent reconnaissable dans un fil chargé, rassurer sur de l'argent…)
+2. **Les directions** : 2 à 4 idées en une phrase, tirées des principes du type et du public.
+3. **Les structures** : la bibliothèque fournit la charpente (rapports de clarté, opposition ou analogie) qui porte chaque direction.
+4. **L'adaptation** : `palette.mjs --type` transpose la charpente au métier (teinte, clarté, chroma, fonds, texture), puis vérifie les contrastes.
+
+Ce que l'adaptation garantit :
+
+- **Pas de quasi-noir** : les dégradés restent au-dessus de la borne basse du type (0,30 à 0,50 selon le métier ; 0,20 seulement pour un portfolio) et les fonds sombres sont teintés, à L 0,17–0,20.
+- **Rotation de teinte plafonnée** (45° pour une fidèle, 30° pour une rupture) : au-delà, la logique de lumière d'origine (ombres froides, lumières chaudes) se casse, et il vaut mieux partir d'une autre palette.
+- **Textures du métier** : une texture d'origine hors sujet est remplacée (lignes d'écran CRT → bandes de contour pour un site de voyage).
+
 ## 3. D'une rampe aux tokens UI
 
 `palette.mjs tokens` fait cette traduction et **vérifie tous les contrastes** (light et dark) avant de rendre la main :
