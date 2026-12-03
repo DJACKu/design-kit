@@ -57,8 +57,8 @@ Tu peux aussi lancer l'audit sans `DESIGN.md` : le skill le signalera et propose
 Une fois `DESIGN.md` en place, tape `/design-kit:explore`. Claude :
 
 1. compare ta palette aux règles apprises sur une bibliothèque de palettes (chroma, température, familles de teintes…) ;
-2. te demande le niveau voulu : **Ajuster** (garder ta DA), **Variantes** (garder ta couleur de marque, changer le reste) ou **Refonte DA** (dégradé signature + texture) ;
-3. génère un aperçu HTML avec ta palette actuelle et 3 propositions, en light et en dark, contrastes calculés ;
+2. te demande ce que tu veux voir : **Tout** (par défaut), **Fidèles seulement** ou **Ajuster** (corriger sans rien proposer) ;
+3. génère un aperçu HTML avec ta DA actuelle (tous ses thèmes), des propositions **fidèles** (ta couleur de marque garde son rôle, neutres, dégradé et texture changent) et des **ruptures** (nouvelles directions complètes), chacune avec l'endroit de l'app où elle irait, en clair et en sombre, contrastes calculés ;
 4. n'écrit rien dans ton projet avant que tu aies choisi.
 
 La bibliothèque de départ contient 20 dégradés. **Ajoute les tiens** : donne des codes hex ou une image (moodboard, capture, photo) et demande à Claude de l'ajouter à ta bibliothèque. Elle est stockée dans ton dossier de données du plugin et survit aux mises à jour ; pour la partager avec une équipe, enregistre-la dans `design/palettes.json` du projet. Les règles et les suggestions sont recalculées avec tes palettes.

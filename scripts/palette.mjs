@@ -14,8 +14,8 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseColor, oklchToLin, inGamut, clip, over, ratio, hueDelta, fitGamut, fmt, r3, linToHex } from "./lib/color.mjs";
-import { checkTokens, lightDark } from "./contrast.mjs";
+import { parseColor, oklchToLin, linToOklch, inGamut, clip, over, ratio, hueDelta, fitGamut, fmt, r3, linToHex } from "./lib/color.mjs";
+import { checkTokens, lightDark, themes } from "./contrast.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SEED = join(ROOT, "data", "palettes.seed.json");
@@ -130,12 +130,17 @@ function statusHues(accentH) {
   const ranges = { success: [[110, 190]], warning: [[50, 100]], danger: [[0, 40], [340, 355]] };
   const def = { success: 145, warning: 75, danger: 25 };
   const out = {};
-  for (const k of Object.keys(def)) {
+  // Ordre : l'avertissement a la plage la plus étroite, il choisit en premier ; chaque statut reste à ≥ 35° de
+  // l'accent et à ≥ 30° des statuts déjà placés.
+  for (const k of ["warning", "danger", "success"]) {
     const cands = [];
     for (const [a, b] of ranges[k]) for (let h = a; h <= b; h += 5) cands.push(h % 360);
     const dist = (h) => Math.abs(hueDelta(h, accentH));
-    const good = cands.filter((h) => dist(h) >= 35).sort((x, y) => Math.abs(hueDelta(x, def[k])) - Math.abs(hueDelta(y, def[k])));
-    out[k] = good.length ? good[0] : cands.sort((x, y) => dist(y) - dist(x))[0];
+    const free = (h) => Object.values(out).every((o) => Math.abs(hueDelta(h, o)) >= 30);
+    const byDef = (x, y) => Math.abs(hueDelta(x, def[k])) - Math.abs(hueDelta(y, def[k]));
+    const good = cands.filter((h) => dist(h) >= 35 && free(h)).sort(byDef);
+    const ok = cands.filter(free).sort((x, y) => dist(y) - dist(x));
+    out[k] = good[0] ?? ok[0] ?? cands.sort((x, y) => dist(y) - dist(x))[0];
   }
   return out;
 }
@@ -292,60 +297,120 @@ function diverse(ranked, n, hasBrand) {
 }
 
 // ---------- Aperçu HTML ----------
-function previewHtml(items, current) {
-  const css = existsSync(EFFECTS_CSS) ? readFileSync(EFFECTS_CSS, "utf8") : "";
-  const card = (title, tok, mode) => {
-    const vars = Object.entries(tok).map(([k, v]) => `${k}:${v}`).join(";");
-    return `<div class="mock" style="${vars}"><p class="mode">${mode}</p>
-<h4>${title}</h4><p class="t2">Texte secondaire lisible sur toutes les surfaces.</p><p class="t3">Métadonnée · il y a 2 min</p>
-<div class="row"><button class="btn">Action principale</button><button class="btn2">Secondaire</button></div>
-<div class="row"><span class="badge" style="color:var(--status-success)">● Succès</span><span class="badge" style="color:var(--status-warning)">● Attention</span><span class="badge" style="color:var(--status-danger)">● Erreur</span></div>
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+
+function mockCard(title, tok, mode) {
+  const vars = Object.entries(tok).filter(([, v]) => !/url\(/.test(v)).map(([k, v]) => `${k}:${v}`).join(";");
+  return `<div class="mock" style="${esc(vars)}"><p class="mode">${mode}</p>
+<h4>${esc(title)}</h4><p class="t2">Texte secondaire lisible sur toutes les surfaces.</p><p class="t3">Métadonnée · il y a 2 min</p>
+<div class="row"><button class="btn">Action principale</button><button class="btn2">Secondaire</button><span class="lnk">Lien</span></div>
+<div class="row"><span class="badge" style="color:var(--status-success)">● Succès</span><span class="badge" style="color:var(--status-warning, var(--status-danger))">● Attention</span><span class="badge" style="color:var(--status-danger)">● Erreur</span></div>
 <label>Champ<input value="Valeur saisie"></label></div>`;
-  };
-  const cols = items.map((it) => {
-    const sw = it.stops.map((s) => `<span style="background:${s}" title="${s}"></span>`).join("");
-    const src = it.effect?.type === "contour-bands" ? bandedCss(it.id, it.stops) : it.gradient;
-    const grad = src.replace(/^--gradient-[\w-]+: /, "").replace(/;$/, "");
-    const darkInk = it.profile.L[0] > 0.7 ? " fx--ink-dark" : "";
-    const fx = it.fx.cls ? `fx ${it.fx.cls}${darkInk}` : "fx";
-    return `<article><header><h3>${it.name}</h3><p>${it.label}</p></header>
-<div class="${fx} hero" style="--fx-gradient:${grad}"><span>${it.name}</span></div>
+}
+
+function proposalCard(it, darkFirst, notes) {
+  const sw = it.stops.map((s) => `<span style="background:${s}" title="${s}"></span>`).join("");
+  const src = it.effect?.type === "contour-bands" ? bandedCss(it.id, it.stops) : it.gradient;
+  const grad = src.replace(/^--gradient-[\w-]+: /, "").replace(/;$/, "");
+  const darkInk = it.profile.L[0] > 0.7 ? " fx--ink-dark" : "";
+  const fx = it.fx.cls ? `fx ${it.fx.cls}${darkInk}` : "fx";
+  const cards = darkFirst ? mockCard(it.name, it.dark, "Sombre") + mockCard(it.name, it.light, "Clair") : mockCard(it.name, it.light, "Clair") + mockCard(it.name, it.dark, "Sombre");
+  const note = notes[it.id] ? `<p class="note">${esc(notes[it.id])}</p>` : "";
+  return `<article><header><h3>${esc(it.name)}</h3><p>${esc(it.label)}</p></header>${note}
+<div class="${fx} hero" style="--fx-gradient:${grad}"><span>${esc(it.name)}</span></div>
 <div class="sw">${sw}</div>
-<p class="meta">Famille : ${it.profile.family} · ${it.fx.note}${it.highlight ? ` · accent secondaire rare : ${it.highlight.light}` : ""}</p>
-${card(it.name, it.light, "Light")}${card(it.name, it.dark, "Dark")}
+<p class="meta">Structure : ${it.profile.family} · ${esc(it.fx.note)}${it.highlight ? ` · accent secondaire rare : ${it.highlight.light}` : ""}</p>
+${cards}
 <p class="meta ${it.check.failures ? "ko" : "ok"}">${it.check.failures ? `${it.check.failures} échec(s) de contraste` : "Contrastes vérifiés : tout passe"}</p></article>`;
-  }).join("\n");
+}
+
+function currentColumn(file, notes) {
+  const ts = themes(readFileSync(file, "utf8"));
+  let f = 0;
+  const cards = ts.map((t) => { f += checkTokens(t.name, t.vars, () => {}); return mockCard("Actuel", t.vars, t.name); }).join("");
+  const base = ts[0].vars;
+  const roles = Object.keys(base).filter((k) => /^--[\w-]+-(solid|fill)$/.test(k) && parseColor(base[k])).map((k) => `<span class="chip"><i style="background:${base[k]}"></i>${k}</span>`).join("");
+  const note = notes.current ? `<p class="note">${esc(notes.current)}</p>` : "";
+  return `<article class="current"><header><h3>Palette du projet</h3><p>${esc(file)}</p></header>${note}${roles ? `<div class="chips">${roles}</div>` : ""}${cards}<p class="meta ${f ? "ko" : "ok"}">${f ? `${f} échec(s) de contraste` : "Contrastes : tout passe"}</p></article>`;
+}
+
+function previewHtml(groups, current, intro) {
+  const css = existsSync(EFFECTS_CSS) ? readFileSync(EFFECTS_CSS, "utf8") : "";
+  const sections = groups.filter((g) => g.html).map((g) => `<section><h2>${esc(g.title)}</h2><p class="sub">${esc(g.sub)}</p><div class="grid">${g.html}</div></section>`).join("\n");
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Exploration DA — Design Kit</title><style>
 ${css}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f4f4f5;color:#18181b;padding:24px}
-h1{font-size:20px;margin:0 0 4px}.intro{color:#52525b;margin:0 0 24px;max-width:70ch}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}
-article{background:#fff;border-radius:12px;padding:16px;border:1px solid #e4e4e7}
-header h3{margin:0;font-size:16px}header p{margin:0 0 12px;color:#71717a;font-size:13px}
-.hero{height:180px;border-radius:8px;display:flex;align-items:end;padding:12px}
+h1{font-size:20px;margin:0 0 4px}.intro{color:#52525b;margin:0 0 24px;max-width:75ch}
+h2{font-size:17px;margin:28px 0 2px}.sub{color:#52525b;margin:0 0 12px;font-size:14px;max-width:75ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}
+article{background:#fff;border-radius:12px;padding:16px;border:1px solid #e4e4e7;min-width:0}
+article.current{max-width:640px}
+header h3{margin:0;font-size:16px}header p{margin:0 0 12px;color:#71717a;font-size:13px;overflow-wrap:anywhere}
+.note{font-size:14px;color:#27272a;background:#f4f4f5;border-radius:8px;padding:8px 10px;margin:0 0 10px}
+.hero{height:170px;border-radius:8px;display:flex;align-items:end;padding:12px}
 .hero span{font-weight:600;font-size:22px;letter-spacing:-.02em;color:#fff;text-shadow:0 1px 12px rgb(0 0 0/.35)}
 .sw{display:flex;height:20px;margin:8px 0;border-radius:4px;overflow:hidden}.sw span{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}.chip{font-size:12px;color:#3f3f46;display:inline-flex;align-items:center;gap:4px}.chip i{width:14px;height:14px;border-radius:4px;display:inline-block;border:1px solid #0001}
 .meta{font-size:12px;color:#52525b;margin:6px 0}.ok{color:#15803d}.ko{color:#b91c1c}
 .mock{background:var(--bg-canvas);color:var(--text-primary);border-radius:8px;padding:14px;margin-top:10px;border:1px solid var(--border-default)}
 .mock .mode{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
 .mock h4{margin:4px 0;font-size:17px;letter-spacing:-.02em}.t2{color:var(--text-secondary);margin:0}.t3{color:var(--text-muted);font-size:13px;margin:2px 0 10px}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-.btn{background:var(--accent-solid);color:var(--text-on-accent);border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
+.btn{background:var(--accent-action, var(--accent-fill, var(--accent-solid)));color:var(--text-on-action, var(--text-on-accent));border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600}
 .btn2{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-strong);border-radius:8px;padding:8px 14px;font:inherit}
+.lnk{color:var(--accent-solid);font-weight:600;font-size:14px}
 .badge{font-size:13px;background:var(--bg-surface-subtle);border-radius:6px;padding:2px 8px}
 label{display:block;font-size:13px;color:var(--text-secondary)}input{display:block;width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid var(--border-control);background:var(--bg-surface);color:var(--text-primary);font:inherit}
 </style></head><body><h1>Exploration DA</h1>
-<p class="intro">${current ? "La première colonne montre la palette actuelle du projet. " : ""}Les autres sont des propositions dérivées de la bibliothèque. Les contrastes de chaque proposition sont calculés, pas estimés. Rien n'est appliqué tant que tu n'as pas choisi.</p>
-<div class="grid">${current || ""}${cols}</div></body></html>`;
+<p class="intro">${esc(intro)}</p>
+${current ? `<section><h2>Ta DA actuelle</h2><div class="grid">${current}</div></section>` : ""}
+${sections}</body></html>`;
 }
 
-function currentColumn(file) {
-  const { light, dark } = lightDark(readFileSync(file, "utf8"));
-  const card = (tok, mode) => `<div class="mock" style="${Object.entries(tok).map(([k, v]) => `${k}:${v}`).join(";")}"><p class="mode">${mode}</p><h4>Actuel</h4><p class="t2">Texte secondaire lisible sur toutes les surfaces.</p><p class="t3">Métadonnée · il y a 2 min</p><div class="row"><button class="btn">Action principale</button><button class="btn2">Secondaire</button></div><div class="row"><span class="badge" style="color:var(--status-success)">● Succès</span><span class="badge" style="color:var(--status-warning)">● Attention</span><span class="badge" style="color:var(--status-danger)">● Erreur</span></div><label>Champ<input value="Valeur saisie"></label></div>`;
-  const log = [];
-  const f = checkTokens("Light", light, (s) => log.push(s)) + (dark ? checkTokens("Dark", dark, (s) => log.push(s)) : 0);
-  return `<article><header><h3>Palette actuelle</h3><p>${file}</p></header>${card(light, "Light")}${dark ? card(dark, "Dark") : ""}<p class="meta ${f ? "ko" : "ok"}">${f ? `${f} échec(s) de contraste` : "Contrastes : tout passe"}</p></article>`;
+// ---------- Analyse d'un DESIGN.md (jeu de tokens, pas une rampe) ----------
+const warmOrCool = (c) => (!c || c.lch[1] < 0.006 ? null : warmHue(c.lch[2]) ? "chaud" : coolHue(c.lch[2]) ? "froid" : "neutre");
+
+function analyseDesign(theme, r) {
+  const v = theme.vars;
+  const canvasC = v["--bg-canvas"] && parseColor(v["--bg-canvas"]);
+  const col = (k) => {
+    const c = v[k] && parseColor(v[k]);
+    if (!c) return null;
+    if (c.alpha < 1 && canvasC && canvasC.alpha === 1) return { lch: linToOklch(over(clip(c.lin), c.alpha, clip(canvasC.lin))) };
+    return c;
+  };
+  const canvas = col("--bg-canvas"), text = col("--text-primary");
+  const accentKey = v["--accent-fill"] ? "--accent-fill" : "--accent-solid";
+  const accent = col(accentKey);
+  if (!canvas || !text || !accent) { console.log(`\n=== ${theme.name} ===\nTokens --bg-canvas, --text-primary ou ${accentKey} illisibles : analyse impossible.`); return; }
+  const roles = Object.keys(v).filter((k) => /^--[\w-]+-(solid|fill)$/.test(k) && !k.startsWith("--status-") && k !== accentKey)
+    .map((k) => [k, col(k)]).filter(([, c]) => c && c.lch[1] >= 0.03);
+  const hued = [[accentKey, accent], ...roles, ...(canvas.lch[1] >= 0.02 ? [["--bg-canvas", canvas]] : [])].filter(([, c]) => c.lch[1] >= 0.02);
+  let span = 0, pair = null;
+  for (let i = 0; i < hued.length; i++) for (let j = i + 1; j < hued.length; j++) {
+    const d = Math.abs(hueDelta(hued[i][1].lch[2], hued[j][1].lch[2]));
+    if (d > span) { span = d; pair = [hued[i][0], hued[j][0]]; }
+  }
+  const family = hued.length < 2 ? (accent.lch[1] < 0.03 ? "neutre" : "monochrome + accent") : span <= 60 ? "analogue" : span >= 120 ? "opposition" : "intermédiaire";
+  const tC = warmOrCool(canvas), tT = warmOrCool(text), tA = warmOrCool(accent);
+  const tempContrast = (tC === "chaud" && (tT === "froid" || tA === "froid")) || (tC === "froid" && (tT === "chaud" || tA === "chaud"));
+  const cMax = Math.max(accent.lch[1], ...roles.map(([, c]) => c.lch[1]));
+  const dL = Math.abs(text.lch[0] - canvas.lch[0]);
+  const f = (c) => `L ${c.lch[0].toFixed(2)} C ${c.lch[1].toFixed(3)} H ${Math.round(c.lch[2])}`;
+
+  console.log(`\n=== ${theme.name} ===`);
+  console.log(`Fond ${f(canvas)} (${tC || "gris"}) · texte ${f(text)} (${tT || "gris"}) · accent ${accentKey} ${f(accent)} (${tA || "gris"})`);
+  if (roles.length) console.log(`Autres couleurs de rôle : ${roles.map(([k, c]) => `${k} H ${Math.round(c.lch[2])}`).join(", ")}`);
+  console.log(`Structure : ${family}${pair ? ` (écart max ${span.toFixed(0)}° entre ${pair.join(" et ")})` : ""} · contraste de température : ${tempContrast ? "oui" : "non"} · ΔL texte/fond ${dL.toFixed(2)} · chroma max ${cMax.toFixed(3)}`);
+
+  const notes = [];
+  if (cMax > r.chromaMax.max) notes.push(`Chroma ${cMax.toFixed(3)} : plus vif que toute la bibliothèque (max ${r.chromaMax.max.toFixed(3)}). Pas une erreur pour un accent d'app ; pour un rendu plus éditorial, viser C entre ${r.chromaMax.median.toFixed(2)} et ${r.chromaMax.p90.toFixed(2)}.`);
+  if (family === "intermédiaire") notes.push(`Écart de ${span.toFixed(0)}° entre ${pair.join(" et ")} : zone que la bibliothèque évite (ni ≤ 60°, ni ≥ 120°).`);
+  if (canvas.lch[1] < 0.004 && text.lch[1] < 0.004) notes.push("Neutres gris purs : la bibliothèque teinte toujours ses neutres (C 0.005–0.02).");
+  if (!tempContrast && family !== "neutre") notes.push(`Pas de contraste de température entre fond, texte et accent (présent dans ${pct(r.tempOpposition, r.count)} de la bibliothèque).`);
+  if (dL < r.lightnessRange.p10) notes.push(`ΔL texte/fond ${dL.toFixed(2)} : hiérarchie plate.`);
+  console.log(notes.length ? notes.map((n) => `- ${n}`).join("\n") : "- Conforme aux règles de la bibliothèque : rien à corriger sur le fond. L'exploration sert ici à essayer d'autres directions, pas à réparer.");
 }
 
 // ---------- Commandes ----------
@@ -358,17 +423,8 @@ if (cmd === "rules") {
   const r = learnRules(lib);
   let stops;
   if (args.design) {
-    const { light } = lightDark(readFileSync(args.design, "utf8"));
-    // Texte → couleurs de rôle (accent et autres « -solid » : mise en avant, premium…) triées par clarté → fonds.
-    const solids = Object.keys(light).filter((k) => /^--[\w-]+-solid$/.test(k) && !k.startsWith("--status-") && parseColor(light[k]))
-      .map((k) => [k, light[k]]).sort((a, b) => parseColor(a[1]).lch[0] - parseColor(b[1]).lch[0]);
-    const seen = new Set();
-    stops = [["--text-primary", light["--text-primary"]], ...solids, ["--bg-surface-subtle", light["--bg-surface-subtle"]], ["--bg-canvas", light["--bg-canvas"]]]
-      .filter(([, v]) => v && parseColor(v) && !seen.has(v) && seen.add(v));
-    if (stops.length < 3) die("DESIGN.md : tokens insuffisants pour l'analyse.");
-    console.log(`Rampe reconstituée depuis DESIGN.md (texte → couleurs de rôle → fonds) :\n${stops.map(([k, v]) => `  ${k}: ${v}`).join("\n")}\n`);
-    stops = stops.map(([, v]) => v);
-    args.fromDesign = true;
+    for (const t of themes(readFileSync(args.design, "utf8"))) analyseDesign(t, r);
+    process.exit(0);
   } else if (args.stops) stops = String(args.stops).split(",").map((s) => s.trim());
   else die("Donner --stops ou --design.");
   const p = profile(stops);
@@ -403,17 +459,55 @@ if (cmd === "rules") {
   process.exit(chk.failures ? 1 : 0);
 } else if (cmd === "preview") {
   if (!args.out) die("Donner --out <fichier.html>.");
-  let chosen;
-  if (args.ids) chosen = String(args.ids).split(",").map((id) => { const p = lib.find((x) => x.id === id.trim()); if (!p) die(`Palette inconnue : ${id}`); return p; });
-  else chosen = diverse(rank(lib, args.brand), +(args.n || 3), !!args.brand).map((r) => r.p);
-  const items = chosen.map((p) => {
-    const tok = deriveTokens(p.stops, args.brand);
-    return { ...p, ...tok, label: args.brand ? `Structure « ${p.name} », accent = ta marque` : `Palette « ${p.name} »`, gradient: gradientCss(p.id, p.stops, tok.profile.family), fx: effectInfo(p), check: verify(tok) };
-  });
+  // Deux groupes : « fidèles » (accent = la marque) et « ruptures » (la palette entière, nouvelle direction).
+  //   --keep <ids>   fidèles explicites      --break <ids>  ruptures explicites
+  //   --ids <ids>    ancien comportement : toutes fidèles si --brand, sinon toutes libres
+  // Sans liste : 2 fidèles proches de la marque + 2 ruptures de familles différentes, loin de la marque.
+  const byId = (list) => String(list).split(",").map((id) => { const p = lib.find((x) => x.id === id.trim()); if (!p) die(`Palette inconnue : ${id}`); return p; });
+  let keep = [], brk = [];
+  if (args.keep || args.break) { keep = args.keep ? byId(args.keep) : []; brk = args.break ? byId(args.break) : []; }
+  else if (args.ids) (args.brand ? keep : brk).push(...byId(args.ids));
+  else {
+    const ranked = rank(lib, args.brand);
+    keep = args.brand ? diverse(ranked, 2, true).map((x) => x.p) : [];
+    // Rupture = palette dont les teintes sont loin de TOUTE la DA actuelle (accent, fond teinté, couleurs de rôle).
+    const cur = [];
+    if (args.current) {
+      const v = themes(readFileSync(args.current, "utf8"))[0].vars;
+      for (const k of Object.keys(v)) if (/^--(accent-(solid|fill)|bg-canvas|[\w-]+-solid)$/.test(k) && !k.startsWith("--status-")) {
+        const c = parseColor(v[k]); if (c && c.lch[1] >= (k === "--bg-canvas" ? 0.02 : 0.03)) cur.push(c.lch[2]);
+      }
+    }
+    if (args.brand && parseColor(args.brand)) cur.push(parseColor(args.brand).lch[2]);
+    const distance = (pr) => {
+      const hs = pr.lch.filter((x) => x[1] > 0.03).map((x) => x[2]);
+      if (!hs.length || !cur.length) return 0;
+      return Math.min(...hs.map((h) => Math.min(...cur.map((c) => Math.abs(hueDelta(h, c))))));
+    };
+    const far = ranked.filter((x) => !keep.includes(x.p) && x.pr.family !== "intermédiaire" && x.pr.family !== "neutre")
+      .map((x) => ({ ...x, d: distance(x.pr) })).sort((a, b) => b.d - a.d || b.pr.cMax - a.pr.cMax);
+    const fams = new Set();
+    for (const x of far) if (!fams.has(x.pr.family) && brk.length < 2) { brk.push(x.p); fams.add(x.pr.family); }
+    for (const x of far) if (brk.length < (args.brand ? 2 : 3) && !brk.includes(x.p)) brk.push(x.p);
+  }
+  const notes = args.notes ? JSON.parse(readFileSync(args.notes, "utf8")) : {};
+  const build = (p, brand) => {
+    const tok = deriveTokens(p.stops, brand);
+    const label = brand ? `Structure « ${p.name} », accent = ta couleur de marque` : `Rupture : palette « ${p.name} » complète, nouvelle direction`;
+    return { ...p, ...tok, label, gradient: gradientCss(p.id, p.stops, tok.profile.family), fx: effectInfo(p), check: verify(tok) };
+  };
+  const kItems = keep.map((p) => build(p, args.brand)), bItems = brk.map((p) => build(p, null));
+  let darkFirst = !!args["dark-first"];
+  if (args.current) { const c = parseColor(themes(readFileSync(args.current, "utf8"))[0].vars["--bg-canvas"] || ""); if (c && c.lch[0] < 0.5) darkFirst = true; }
+  const groups = [
+    { title: "Fidèles à ta marque", sub: "Ta couleur de marque reste l'accent. Changent : la température des neutres, le dégradé signature et la texture.", html: kItems.map((it) => proposalCard(it, darkFirst, notes)).join("\n") },
+    { title: "Ruptures", sub: "D'autres directions, palette complète. Elles sortent volontairement de ton identité actuelle : pour une refonte, une version saisonnière, une sous-marque, ou simplement pour comparer.", html: bItems.map((it) => proposalCard(it, darkFirst, notes)).join("\n") },
+  ];
+  const intro = "Propositions dérivées de la bibliothèque de palettes. Les contrastes de chaque proposition sont calculés, pas estimés. Rien n'est appliqué tant que tu n'as pas choisi — tu peux aussi mélanger (la palette de l'une, la texture d'une autre).";
   mkdirSync(dirname(args.out), { recursive: true });
-  writeFileSync(args.out, previewHtml(items, args.current ? currentColumn(args.current) : ""));
+  writeFileSync(args.out, previewHtml(groups, args.current ? currentColumn(args.current, notes) : "", intro));
   console.log(`Aperçu écrit : ${args.out}`);
-  items.forEach((it) => console.log(`- ${it.id} : ${it.check.failures ? `${it.check.failures} échec(s)` : "contrastes OK"}`));
+  for (const [g, list] of [["fidèle", kItems], ["rupture", bItems]]) list.forEach((it) => console.log(`- ${g.padEnd(8)} ${it.id.padEnd(16)} ${it.profile.family.padEnd(13)} ${it.check.failures ? `${it.check.failures} échec(s)` : "contrastes OK"}`));
 } else if (cmd === "add") {
   if (!args.lib.length) die("Donner --lib <fichier.json> (bibliothèque utilisateur).");
   if (!args.name || !args.stops) die("Donner --name et --stops.");

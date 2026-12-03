@@ -19,8 +19,14 @@ export function extractBlocks(text) {
   let m;
   while ((m = re.exec(text))) {
     const vars = {};
-    for (const d of m[2].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) vars[d[1]] = d[2].replace(/\/\*.*?\*\//g, "").trim();
-    if (Object.keys(vars).length) out.push({ selector: m[1].trim().split("\n").pop().trim(), vars });
+    const body = m[2].replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const d of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) vars[d[1]] = d[2].trim();
+    if (!Object.keys(vars).length) continue;
+    // Sélecteur : dernière ligne, plus les lignes précédentes terminées par une virgule (sélecteurs multiples).
+    const lines = m[1].replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.trim()).filter(Boolean);
+    let i = lines.length - 1;
+    while (i > 0 && lines[i - 1].endsWith(",")) i--;
+    out.push({ selector: lines.slice(i).join(" "), vars });
   }
   return out;
 }
@@ -61,7 +67,13 @@ export function checkTokens(name, rawVars, log = console.log) {
     if (c && !c.inGamut) { log(`HORS GAMUT sRGB : ${k} — baisser la chroma`); failures++; }
   }
 
-  const surfaces = SURFACES.map((k) => [k, get(k)]).filter(([, c]) => c && c.alpha === 1);
+  // Surfaces translucides : composées sur --bg-canvas, comme le navigateur les affiche.
+  const canvas = get("--bg-canvas");
+  const surfaces = SURFACES.map((k) => [k, get(k)]).filter(([, c]) => c).map(([k, c]) => {
+    if (c.alpha === 1) return [k, c];
+    if (k !== "--bg-canvas" && canvas && canvas.alpha === 1) return [k, { ...c, lin: over(clip(c.lin), c.alpha, clip(canvas.lin)), alpha: 1 }];
+    return [k, null];
+  }).filter(([, c]) => c);
   const row = (label, color, min, bgs) => {
     const res = bgs.map(([bk, bg]) => {
       const fg = color.alpha < 1 ? over(clip(color.lin), color.alpha, clip(bg.lin)) : clip(color.lin);
@@ -78,9 +90,18 @@ export function checkTokens(name, rawVars, log = console.log) {
   const ctrl = get("--border-control");
   if (ctrl) row("--border-control", ctrl, 3, surfaces);
 
+  // Texte posé sur un aplat : --text-on-accent sur l'accent (ou sur --accent-fill si le projet sépare
+  // l'accent « texte » de l'accent « aplat »), et chaque --text-on-<x> sur son aplat --accent-<x> / --<x>-solid / --<x>.
   const onAcc = get("--text-on-accent");
-  const accBgs = ["--accent-solid", "--accent-hover"].map((k) => [k, get(k)]).filter(([, c]) => c);
+  const accBgKeys = vars["--accent-fill"] ? ["--accent-fill"] : ["--accent-solid", "--accent-hover"];
+  const accBgs = accBgKeys.map((k) => [k, get(k)]).filter(([, c]) => c);
   if (onAcc && accBgs.length) row("--text-on-accent", onAcc, 4.5, accBgs.map(([k, c]) => [k.replace("--", "--bg-"), c]));
+  for (const k of Object.keys(vars).filter((x) => /^--text-on-[\w-]+$/.test(x) && x !== "--text-on-accent")) {
+    const name = k.slice("--text-on-".length);
+    const bgKey = [`--accent-${name}`, `--${name}-solid`, `--${name}`].find((b) => get(b));
+    const fg = get(k);
+    if (bgKey && fg) row(k, fg, 4.5, [[bgKey.replace("--", "--bg-"), get(bgKey)]]);
+  }
 
   const sub = get("--accent-subtle"), acc = get("--accent-solid");
   if (sub && acc && surfaces.length) {
@@ -102,13 +123,34 @@ export function checkTokens(name, rawVars, log = console.log) {
   return failures;
 }
 
-/** Sépare les variables light et dark d'un texte. */
-export function lightDark(text, darkSelectors = [".dark", '[data-theme="dark"]', "[data-theme='dark']", "prefers-color-scheme: dark"]) {
+/** Clé de thème d'un sélecteur, ou null pour le thème de base. */
+function themeKey(sel, darkSelectors) {
+  if (darkSelectors && darkSelectors.some((d) => sel.includes(d))) return "dark";
+  const m = sel.match(/data-theme\s*=\s*["']?([\w-]+)/);
+  if (m) return m[1];
+  if (/prefers-color-scheme:\s*dark/.test(sel) || /(^|[\s,])\.dark\b/.test(sel)) return "dark";
+  if (/prefers-color-scheme:\s*light/.test(sel) || /(^|[\s,])\.light\b/.test(sel)) return "light";
+  return null;
+}
+
+/** Tous les thèmes d'un texte : la base, puis chaque thème (base + surcharges). Valeurs résolues. */
+export function themes(text, darkSelectors) {
   const all = extractBlocks(text);
-  const isDark = (sel) => darkSelectors.some((d) => sel.includes(d));
-  const light = Object.assign({}, ...all.filter((b) => !isDark(b.selector)).map((b) => b.vars));
-  const darkOnly = Object.assign({}, ...all.filter((b) => isDark(b.selector)).map((b) => b.vars));
-  return { light: resolveVars(light), dark: Object.keys(darkOnly).length ? resolveVars({ ...light, ...darkOnly }) : null };
+  const base = Object.assign({}, ...all.filter((b) => !themeKey(b.selector, darkSelectors)).map((b) => b.vars));
+  const keys = [...new Set(all.map((b) => themeKey(b.selector, darkSelectors)).filter(Boolean))];
+  const label = (vars) => { const c = parseColor(resolveVars(vars)["--bg-canvas"] || ""); return c ? (c.lch[0] < 0.5 ? "sombre" : "clair") : "?"; };
+  const out = [{ key: "base", name: `Base (${label(base)})`, vars: resolveVars(base) }];
+  for (const k of keys) {
+    const merged = { ...base, ...Object.assign({}, ...all.filter((b) => themeKey(b.selector, darkSelectors) === k).map((b) => b.vars)) };
+    out.push({ key: k, name: `Thème « ${k} » (${label(merged)})`, vars: resolveVars(merged) });
+  }
+  return out;
+}
+
+/** Compatibilité : base et premier thème alternatif. */
+export function lightDark(text, darkSelectors) {
+  const t = themes(text, darkSelectors);
+  return { light: t[0].vars, dark: t[1] ? t[1].vars : null };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -118,10 +160,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exit(2);
   }
   const dsIdx = process.argv.indexOf("--dark-selector");
-  const { light, dark } = lightDark(readFileSync(file, "utf8"), dsIdx > -1 ? [process.argv[dsIdx + 1]] : undefined);
-  let failures = checkTokens("Light", light);
-  if (dark) failures += checkTokens("Dark", dark);
-  else console.log("\n(Aucun bloc dark mode trouvé.)");
+  const all = themes(readFileSync(file, "utf8"), dsIdx > -1 ? [process.argv[dsIdx + 1]] : undefined);
+  let failures = 0;
+  for (const t of all) failures += checkTokens(t.name, t.vars);
+  if (all.length === 1) console.log("\n(Un seul thème trouvé.)");
   console.log(failures ? `\n${failures} échec(s).` : "\nTout passe.");
   process.exit(failures ? 1 : 0);
 }

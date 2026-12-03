@@ -22,7 +22,7 @@ LIBS=(--lib "${CLAUDE_PLUGIN_DATA}/palettes.json")      # bibliothèque personne
 | `node "$P" rules "${LIBS[@]}"` | Règles recalculées sur toute la bibliothèque |
 | `node "$P" analyse --design DESIGN.md "${LIBS[@]}"` | Écarts entre la palette du projet et ces règles |
 | `node "$P" suggest [--brand "<couleur>"] --n 3 "${LIBS[@]}"` | Palettes les plus pertinentes, de familles variées |
-| `node "$P" preview --out .design-kit/explore.html --current DESIGN.md [--ids a,b,c] [--brand "<couleur>"] "${LIBS[@]}"` | Aperçu HTML : actuel + propositions, light et dark, dégradé + texture |
+| `node "$P" preview --out .design-kit/explore.html --current <DESIGN.md ou CSS des thèmes> --brand "<accent>" --keep a,b --break c,d --notes notes.json "${LIBS[@]}"` | Aperçu HTML : DA actuelle (tous ses thèmes) + propositions **fidèles** (`--keep`, accent = marque) + **ruptures** (`--break`, palette complète), sombre d'abord si le projet est sombre |
 | `node "$P" tokens --id <id> [--brand "<couleur>"] "${LIBS[@]}"` | Tokens light + dark vérifiés, dégradé, effet |
 | `node "$P" add --lib <fichier> --name "…" --stops "#…,#…" [--effect type] [--tags a,b] [--source "…"]` | Ajouter une palette |
 
@@ -31,27 +31,32 @@ Les variables `${CLAUDE_PLUGIN_ROOT}` et `${CLAUDE_PLUGIN_DATA}` sont déjà rem
 ## Étape 1 — Diagnostic DA (lecture seule)
 
 1. Pas de `DESIGN.md` → propose `/design-kit:init` et arrête-toi.
-2. Lance `contrast.mjs` sur `DESIGN.md`, puis `palette.mjs analyse --design DESIGN.md`.
-3. Résume en 3 à 5 lignes : ce qui est solide, ce qui s'écarte des règles et pourquoi c'est (ou non) un problème pour **ce** produit (section 1 de `DESIGN.md` : type d'interface, vibe).
+2. Lance `contrast.mjs` puis `palette.mjs analyse --design` sur `DESIGN.md`. Si les thèmes (nuit / jour, light / dark) sont définis dans le CSS plutôt que dans `DESIGN.md`, lance-les aussi sur ce fichier CSS : les deux scripts lisent tous les thèmes (`.dark`, `[data-theme="…"]`, `prefers-color-scheme`), suivent les alias `var(--…)` et composent les surfaces translucides.
+3. Résume en 3 à 5 lignes : ce qui est solide, ce qui s'écarte des règles et pourquoi c'est (ou non) un problème pour **ce** produit (section 1 de `DESIGN.md` : type d'interface, vibe, couleurs de marque déclarées fixes).
+4. **Projet déjà conforme** (le cas le plus fréquent après un audit) : dis-le franchement. L'exploration ne doit alors pas inventer de défauts ; elle sert à montrer d'autres directions.
 
 ## Étape 2 — Une seule question
 
 Demande, en un seul message :
 
-- **Niveau** :
-  - **Ajuster** : garder la DA, corriger seulement les écarts (contrastes, chroma, température des neutres) ;
-  - **Variantes** : 3 palettes qui gardent la couleur de marque (`--brand` = accent actuel) mais changent neutres, température et dégradé ;
-  - **Refonte DA** : 3 directions libres, chacune avec dégradé signature et texture.
+- **Ce qu'il veut voir** :
+  - **Tout montrer** *(par défaut)* : des propositions **fidèles** (sa couleur de marque garde son rôle, le reste bouge : neutres, température, dégradé, texture) **et** des **ruptures** (palettes complètes, nouvelles directions) ;
+  - **Fidèles seulement** : il ne veut pas sortir de son identité ;
+  - **Ajuster** : seulement corriger les écarts, sans aperçu.
 - **Références** : a-t-il des images, des codes hex ou des sites à ajouter à la bibliothèque avant de proposer ? (étape 5)
+
+Même quand `DESIGN.md` déclare des couleurs de marque « fixes », montre les ruptures si l'utilisateur ne les a pas exclues : elles sont étiquetées comme telles, rien n'est appliqué, et c'est souvent ce qu'il attend d'une exploration. Seul **Ajuster** ou **Fidèles seulement** les retire.
 
 ## Étape 3 — Proposer, montrer, faire choisir
 
-1. Choisis les palettes :
-   - commence par `suggest` (avec `--brand` pour **Variantes**) ;
-   - puis corrige ce choix avec ton jugement : noms, tags et ambiance des palettes contre la vibe de la section 1. Garde des familles différentes (analogue, opposition, neutre) pour que le choix soit réel.
-2. Pour **Ajuster**, pas d'aperçu de palettes : propose les modifications de tokens (seul `L` ou `C` bouge, la teinte reste), vérifie-les avec `contrast.mjs`, et passe à l'étape 4.
-3. Pour **Variantes** et **Refonte DA**, génère l'aperçu avec `preview` dans `.design-kit/explore.html`. Si un navigateur est disponible (navigateur intégré, Playwright, Chrome), ouvre-le et regarde-le toi-même avant de le montrer ; sinon donne le chemin du fichier.
-4. Présente chaque proposition en 2 lignes : ce qu'elle change, pour quel ressenti. Laisse l'utilisateur choisir, mélanger (« la palette B avec la texture de C ») ou refuser. **Rien n'est écrit dans le projet avant son choix.**
+1. **Choisis les palettes toi-même**, `suggest` et la sélection automatique de `preview` ne sont qu'un point de départ :
+   - **fidèles (2 à 3)** : palettes qui contiennent déjà une teinte proche de la marque, ou qui prolongent sa structure (même température, même opposition) ;
+   - **ruptures (2 à 3)** : palettes dont les teintes sont loin de **toute** la DA actuelle (accent, fond teinté, couleurs de rôle), de familles différentes, et qui ont un sens pour le produit (l'ambiance du nom et des tags contre la vibe de la section 1, le métier, le public) ;
+   - évite deux propositions qui se ressemblent : le choix doit être réel.
+2. Écris un fichier de notes (`.design-kit/notes.json`) : `{ "current": "…", "<id>": "…" }`. Pour chaque proposition, 2 à 3 phrases : ce qu'elle change, le ressenti, **et où elle irait dans l'app** (écrans et tokens précis : hero, fonds de photo absente, encarts, onboarding…), en respectant l'intention de chaque écran (module 06, section 5 : pas de texture sur un écran *Operate*).
+3. Pour **Ajuster**, pas d'aperçu : propose les modifications de tokens (seul `L` ou `C` bouge, la teinte reste), vérifie-les avec `contrast.mjs`, et passe à l'étape 4.
+4. Sinon, génère l'aperçu avec `preview --keep … --break … --notes …` dans `.design-kit/explore.html`. `--current` pointe sur le fichier qui contient **tous** les thèmes du projet. Si un navigateur est disponible (navigateur intégré, Playwright, Chrome), ouvre l'aperçu et regarde-le toi-même avant de le montrer ; sinon donne le chemin du fichier.
+5. Présente les propositions en deux groupes, fidèles puis ruptures, une ligne chacune. Laisse l'utilisateur choisir, mélanger (« la palette B avec la texture de C ») ou refuser. **Rien n'est écrit dans le projet avant son choix.**
 
 ## Étape 4 — Appliquer le choix
 
