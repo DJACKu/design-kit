@@ -46,7 +46,7 @@ function loadLibrary() {
 }
 
 const warmHue = (h) => h >= 20 && h <= 110;          // rouges orangés → jaunes
-const coolHue = (h) => h >= 180 && h <= 300;         // cyans → bleus → indigos
+const coolHue = (h) => h >= 160 && h <= 300;         // verts bleutés → cyans → bleus → indigos
 
 /** Profil d'une rampe de couleurs. */
 function profile(stops) {
@@ -359,9 +359,16 @@ if (cmd === "rules") {
   let stops;
   if (args.design) {
     const { light } = lightDark(readFileSync(args.design, "utf8"));
-    stops = ["--text-primary", "--text-secondary", "--accent-solid", "--bg-surface-subtle", "--bg-canvas"].map((k) => light[k]).filter(Boolean);
+    // Texte → couleurs de rôle (accent et autres « -solid » : mise en avant, premium…) triées par clarté → fonds.
+    const solids = Object.keys(light).filter((k) => /^--[\w-]+-solid$/.test(k) && !k.startsWith("--status-") && parseColor(light[k]))
+      .map((k) => [k, light[k]]).sort((a, b) => parseColor(a[1]).lch[0] - parseColor(b[1]).lch[0]);
+    const seen = new Set();
+    stops = [["--text-primary", light["--text-primary"]], ...solids, ["--bg-surface-subtle", light["--bg-surface-subtle"]], ["--bg-canvas", light["--bg-canvas"]]]
+      .filter(([, v]) => v && parseColor(v) && !seen.has(v) && seen.add(v));
     if (stops.length < 3) die("DESIGN.md : tokens insuffisants pour l'analyse.");
-    console.log(`Rampe reconstituée depuis DESIGN.md (texte → accent → fonds) : ${stops.join(" · ")}\n`);
+    console.log(`Rampe reconstituée depuis DESIGN.md (texte → couleurs de rôle → fonds) :\n${stops.map(([k, v]) => `  ${k}: ${v}`).join("\n")}\n`);
+    stops = stops.map(([, v]) => v);
+    args.fromDesign = true;
   } else if (args.stops) stops = String(args.stops).split(",").map((s) => s.trim());
   else die("Donner --stops ou --design.");
   const p = profile(stops);
@@ -370,7 +377,7 @@ if (cmd === "rules") {
   if (p.cMax > r.chromaMax.max) notes.push(`Chroma ${p.cMax.toFixed(3)} : plus vif que toute la bibliothèque (max ${r.chromaMax.max.toFixed(3)}). Ce n'est pas une erreur pour un accent d'app, mais pour un rendu plus éditorial, viser C entre ${r.chromaMax.median.toFixed(2)} et ${r.chromaMax.p90.toFixed(2)}.`);
   else if (p.cMax > r.chromaMax.p90) notes.push(`Chroma ${p.cMax.toFixed(3)} dans les 10 % les plus vifs de la bibliothèque : acceptable pour un accent rare, pas pour des surfaces.`);
   if (p.family === "intermédiaire") notes.push(`Écart de teinte de ${p.span.toFixed(0)}° : zone que la bibliothèque évite (ni analogue ≤ 60°, ni opposition ≥ 120°). Rapprocher les teintes ou assumer une vraie opposition.`);
-  if (p.family === "opposition" && !p.bridge && stops.length >= 4) notes.push("Opposition sans pont neutre : le milieu du dégradé risque d'être boueux. Insérer un arrêt presque gris, ou interpoler en oklab.");
+  if (p.family === "opposition" && !p.bridge && stops.length >= 4 && !args.fromDesign) notes.push("Opposition sans pont neutre : le milieu du dégradé risque d'être boueux. Insérer un arrêt presque gris, ou interpoler en oklab.");
   if (p.lRange < r.lightnessRange.p10) notes.push(`Amplitude de clarté faible (ΔL ${p.lRange.toFixed(2)}) : hiérarchie plate.`);
   if (p.endChromaMin > 0.05 && p.family !== "neutre") notes.push(`Les deux extrémités sont saturées : ${pct(r.oneNeutralEnd, r.count)} de la bibliothèque garde une extrémité quasi neutre.`);
   if (p.family === "neutre") notes.push("Palette neutre : la bibliothèque compense par une texture (grain, lignes) ou un accent « encre ».");

@@ -25,16 +25,36 @@ export function extractBlocks(text) {
   return out;
 }
 
+/** Remplace les alias `var(--x)` (et `var(--x, repli)`) par leur valeur, récursivement. */
+export function resolveVars(vars) {
+  const out = {};
+  const resolve = (v, depth) => {
+    if (depth > 10) return v;
+    return v.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (m, name, fallback) => {
+      if (vars[name] !== undefined) return resolve(vars[name], depth + 1);
+      return fallback !== undefined ? resolve(fallback.trim(), depth + 1) : m;
+    });
+  };
+  for (const [k, v] of Object.entries(vars)) out[k] = resolve(v, 0);
+  return out;
+}
+
+const CORE = [...SURFACES, ...TEXTS, "--text-on-accent", "--accent-hover", "--accent-subtle", "--border-control"];
+
 /** Vérifie un jeu de tokens. Renvoie le nombre d'échecs ; écrit le détail via log. */
-export function checkTokens(name, vars, log = console.log) {
+export function checkTokens(name, rawVars, log = console.log) {
   let failures = 0;
+  const vars = resolveVars(rawVars);
   log(`\n=== ${name} ===`);
   const get = (k) => (vars[k] ? parseColor(vars[k]) : null);
   const missing = [...SURFACES, ...TEXTS, "--text-on-accent", "--accent-hover", "--accent-subtle", "--border-control"].filter((k) => !vars[k]);
   if (missing.length) log(`Tokens absents : ${missing.join(", ")}`);
 
-  for (const [k, v] of Object.entries(vars))
-    if (/^--(bg|text|border|accent|status)-/.test(k) && !parseColor(v)) log(`Non analysé (valeur non littérale) : ${k}: ${v}`);
+  for (const [k, v] of Object.entries(vars)) {
+    if (!/^--(bg|text|border|accent|status)-/.test(k) || parseColor(v)) continue;
+    if (CORE.includes(k)) { log(`NON VÉRIFIABLE : ${k}: ${v} — valeur non littérale, contraste inconnu`); failures++; }
+    else log(`Non analysé (valeur non littérale) : ${k}: ${v}`);
+  }
 
   for (const k of Object.keys(vars)) {
     const c = get(k);
@@ -53,6 +73,8 @@ export function checkTokens(name, vars, log = console.log) {
   };
 
   for (const k of TEXTS) { const c = get(k); if (c) row(k, c, 4.5, surfaces); }
+  // Rôles de texte propres au projet (ex. --highlight-text, --premium-text) : même seuil.
+  for (const k of Object.keys(vars).filter((x) => /^--[\w-]+-text$/.test(x) && !TEXTS.includes(x))) { const c = get(k); if (c) row(k, c, 4.5, surfaces); }
   const ctrl = get("--border-control");
   if (ctrl) row("--border-control", ctrl, 3, surfaces);
 
@@ -86,7 +108,7 @@ export function lightDark(text, darkSelectors = [".dark", '[data-theme="dark"]',
   const isDark = (sel) => darkSelectors.some((d) => sel.includes(d));
   const light = Object.assign({}, ...all.filter((b) => !isDark(b.selector)).map((b) => b.vars));
   const darkOnly = Object.assign({}, ...all.filter((b) => isDark(b.selector)).map((b) => b.vars));
-  return { light, dark: Object.keys(darkOnly).length ? { ...light, ...darkOnly } : null };
+  return { light: resolveVars(light), dark: Object.keys(darkOnly).length ? resolveVars({ ...light, ...darkOnly }) : null };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
