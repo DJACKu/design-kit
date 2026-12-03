@@ -30,6 +30,7 @@ Les modules vivent dans `references/` à côté de ce fichier. Ne les charge **j
 | Pattern Report Mobbin, grille 4px, card-ception, propagation | `references/03_LAYOUT_AND_STRUCTURE.md` |
 | Bordures, ombres, nettoyage dashboards (*Unslop*), Bento (*Stageshow*), états | `references/04_UI_POLISH_AND_STATES.md` |
 | Entrées (*Animate*), physique iOS (*Apple Design*), GPU, banc de test au ralenti | `references/05_ANIMATION_AND_MOTION.md` |
+| *(Optionnel)* Autres combinaisons de couleurs, dégradé signature, textures, règles apprises de la bibliothèque de palettes | `references/06_PALETTE_AND_TEXTURE.md` |
 
 ## 2. Phase 0 : Détection immédiate de l'« AI Slop »
 
@@ -78,3 +79,4 @@ Ne lance jamais une commande vague (*« améliore cette carte »*). Procède en 
 2. **Audit point par point** : pour chaque défaut, **Problème** (composant / sélecteur) → **Pourquoi** (impact UX/UI) → **Correction exacte**.
 3. **Plan d'action priorisé** : `P0` (critique / accessibilité / responsive) → `P1` (layout / couleurs / typo) → `P2` (polish / motion).
 4. **Application progressive** : proposer d'appliquer les correctifs **module par module** pour garder le contrôle.
+5. **Ouverture DA (une ligne, optionnelle)** : si l'audit a porté sur les couleurs, terminer par une seule phrase proposant `/design-kit:explore` (autres combinaisons de couleurs, dégradé et texture, contrastes vérifiés). Ne pas insister si l'utilisateur ne la reprend pas.

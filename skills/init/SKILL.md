@@ -28,6 +28,8 @@ Annonce en une ligne le mode retenu et pourquoi.
    - dark mode : oui / non / plus tard ;
    - stack front (CSS natif, Tailwind v3/v4, autre) et police souhaitée si elle existe.
 2. **Deux palettes** en OKLCH, construites selon la section 3.1 du modèle (neutres teintés, 90/10, rôles à ≥ 30° de teinte). Pour chacune : la teinte d'accent, la recette d'harmonie, une phrase sur l'effet produit.
+   - Appuie-toi sur la bibliothèque de palettes : `node "${CLAUDE_PLUGIN_ROOT}/scripts/palette.mjs" suggest [--brand "<couleur de marque>"] --lib "${CLAUDE_PLUGIN_DATA}/palettes.json"`, puis `tokens --id <id>` donne directement des tokens light + dark vérifiés. Choisis deux familles différentes (par exemple analogue et opposition), en accord avec la vibe.
+   - Si l'utilisateur veut voir avant de choisir, ou demande un dégradé ou une texture, bascule sur le skill `design-kit:explore`.
 3. Après le choix, **écris `DESIGN.md`** à partir du modèle : section 1 remplie, polices, tokens adaptés à la teinte choisie. Pour adapter, ne bouge que `H` puis corrige `L` jusqu'à ce que le script passe.
 4. **Lance le script** sur `DESIGN.md` et itère jusqu'à « Tout passe ». Mets à jour la phrase d'en-tête de la section 3.3 avec les minima réellement mesurés.
 5. Si la stack est Tailwind, ajoute dans `DESIGN.md` (section 5) le mapping des variables vers le thème (`@theme` en v4, `theme.extend` en v3), sans valeurs arbitraires.

@@ -1,0 +1,26 @@
+{
+  "$comment": "Bibliothèque de départ : 20 dégradés à 5 arrêts (0, 25, 50, 75, 100 %) avec leur effet de texture. Sert de données d'apprentissage, pas de catalogue imposé. Les entrées de l'utilisateur vont dans un fichier séparé (voir skills/explore).",
+  "version": 1,
+  "palettes": [
+    { "id": "indigo-hour", "name": "Indigo hour", "stops": ["#23284F", "#403D6E", "#826897", "#DBA29E", "#F4C99E"], "effect": { "type": "hatching", "params": { "period": "11px" } } },
+    { "id": "cedar-smoke", "name": "Cedar smoke", "stops": ["#1E1A17", "#3A312A", "#685B50", "#A09487", "#CFC6BA"], "effect": { "type": "flow-lines", "params": { "spacing": "12px" } } },
+    { "id": "moon-haze", "name": "Moon haze", "stops": ["#3A404E", "#A19D98", "#E2D8C7", "#747883", "#232836"], "effect": { "type": "film-grain", "params": { "amount": "5% lightness" } } },
+    { "id": "kyoto-dusk", "name": "Kyoto dusk", "stops": ["#0A1633", "#1E3D6E", "#8294A8", "#EBAE7E", "#E66C27"], "effect": { "type": "digits", "params": { "cell": "16px" } } },
+    { "id": "harbor-dawn", "name": "Harbor dawn", "stops": ["#0F1A30", "#263953", "#62687C", "#B28887", "#D9AB9E"], "effect": { "type": "ring-halftone", "params": { "cell": "13px" } } },
+    { "id": "moss-light", "name": "Moss light", "stops": ["#DFE3D3", "#A6B79C", "#5D765D", "#223225", "#090D0A"], "effect": { "type": "engraving", "params": { "layers": 3, "period": "9px" } } },
+    { "id": "yuzu-grove", "name": "Yuzu grove", "stops": ["#F3EFD2", "#E9DEA1", "#CFC770", "#99A454", "#5B6E3B"], "effect": { "type": "triangle-dots", "params": { "cell": "18px" } } },
+    { "id": "aurora-field", "name": "Aurora field", "stops": ["#8AAEDB", "#9BC79F", "#487F48", "#0F271A", "#050807"], "effect": { "type": "led-matrix", "params": { "pitch": "13px" } } },
+    { "id": "sage-horizon", "name": "Sage horizon", "stops": ["#0E1A31", "#2B4872", "#7C9FC4", "#9DBB87", "#6F9658"], "effect": { "type": "hex-dots", "params": { "pitch": "13px" } } },
+    { "id": "kelp-forest", "name": "Kelp forest", "stops": ["#08130F", "#15332F", "#51664D", "#A5A36E", "#E3D7A4"], "effect": { "type": "fluted-glass", "params": { "rib": "14px" } } },
+    { "id": "low-tide", "name": "Low tide", "stops": ["#C8D5C7", "#86B1AC", "#3E767E", "#173C4A", "#0A1A24"], "effect": { "type": "wave-lines", "params": { "pitch": "14px" } } },
+    { "id": "fuji-morning", "name": "Fuji morning", "stops": ["#F4EAE2", "#ECC8B8", "#C0B7BE", "#7989A7", "#3E5079"], "effect": { "type": "contour-bands", "params": { "band": "5.5% lightness" } } },
+    { "id": "snow-country", "name": "Snow country", "stops": ["#D6DADF", "#C7CDD4", "#9BA2AC", "#59606B", "#252A32"], "effect": { "type": "ascii", "params": { "ramp": " .:-=+*#%@" } } },
+    { "id": "lantern-dusk", "name": "Lantern dusk", "stops": ["#28344F", "#65637A", "#C1AC9A", "#BDA6A3", "#8E939E"], "effect": { "type": "braille", "params": { "dotPitch": "7px" } } },
+    { "id": "tottori-dunes", "name": "Tottori dunes", "stops": ["#1A2B4A", "#476285", "#B2B4AF", "#CCA371", "#A9733F"], "effect": { "type": "mezzotint", "params": { "grain": "4px" } } },
+    { "id": "autumn-ridge", "name": "Autumn ridge", "stops": ["#24160F", "#5D2E1C", "#A45631", "#D38D5C", "#EAC08C"], "effect": { "type": "diamond-dots", "params": { "cell": "13px" } } },
+    { "id": "persimmon-haze", "name": "Persimmon haze", "stops": ["#C4CCD3", "#D3BEB8", "#E0A68F", "#E28058", "#D45530"], "effect": { "type": "bayer-dither", "params": { "matrix": "8x8", "cell": "5px" } } },
+    { "id": "plum-ember", "name": "Plum ember", "stops": ["#2A0E16", "#8F302B", "#BB866C", "#8CBBC4", "#D8D3DC"], "effect": { "type": "pixel-dither", "params": { "cell": "10px" } } },
+    { "id": "shrine-gate", "name": "Shrine gate", "stops": ["#10121E", "#2D1827", "#7C2D32", "#C57B71", "#E2D3CE"], "effect": { "type": "crt-scanlines", "params": { "triad": "18px" } } },
+    { "id": "red-horizon", "name": "Red horizon", "stops": ["#0C0B0C", "#7A2621", "#D7585E", "#EEB0BD", "#C2C6CD"], "effect": { "type": "halftone", "params": { "screen": "14px", "angle": "45deg" } } }
+  ]
+}

@@ -1,0 +1,432 @@
+#!/usr/bin/env node
+// Design Kit — bibliothèque de palettes : règles apprises, analyse, suggestions,
+// dérivation de tokens UI vérifiés, aperçu HTML. Aucune dépendance.
+//
+//   node palette.mjs rules    [--lib f.json ...] [--json]
+//   node palette.mjs analyse  (--stops "#a,#b,..." | --design DESIGN.md) [--lib ...]
+//   node palette.mjs suggest  [--brand "<couleur>"] [--n 3] [--lib ...] [--json]
+//   node palette.mjs tokens   (--id <id> | --stops "#a,#b,...") [--brand "<couleur>"] [--lib ...]
+//   node palette.mjs preview  --out apercu.html [--ids id1,id2,...] [--brand "<couleur>"] [--current DESIGN.md] [--lib ...]
+//   node palette.mjs add      --lib f.json --name "Nom" --stops "#a,#b,..." [--effect type] [--tags a,b] [--source "..."]
+//
+// --lib peut être répété. La bibliothèque de départ (data/palettes.seed.json) est toujours chargée.
+
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseColor, oklchToLin, inGamut, clip, over, ratio, hueDelta, fitGamut, fmt, r3, linToHex } from "./lib/color.mjs";
+import { checkTokens, lightDark } from "./contrast.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SEED = join(ROOT, "data", "palettes.seed.json");
+const EFFECTS_CSS = join(ROOT, "assets", "effects.css");
+const CSS_EFFECTS = ["hatching", "engraving", "crt-scanlines", "fluted-glass", "wave-lines", "flow-lines", "halftone", "ring-halftone", "led-matrix", "hex-dots", "diamond-dots", "triangle-dots", "film-grain", "mezzotint", "contour-bands"];
+const CANVAS_FALLBACK = { digits: "led-matrix", ascii: "halftone", braille: "led-matrix", "pixel-dither": "film-grain", "bayer-dither": "mezzotint" };
+
+// ---------- Arguments ----------
+const [cmd, ...rest] = process.argv.slice(2);
+const args = { lib: [] };
+for (let i = 0; i < rest.length; i++) {
+  const k = rest[i];
+  if (!k.startsWith("--")) continue;
+  const key = k.slice(2), val = rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[++i] : true;
+  if (key === "lib") args.lib.push(val); else args[key] = val;
+}
+const die = (msg) => { console.error(msg); process.exit(2); };
+
+// ---------- Bibliothèque ----------
+function loadLibrary() {
+  const out = [];
+  for (const [file, origin] of [[SEED, "seed"], ...args.lib.map((f) => [f, "user"])]) {
+    if (!existsSync(file)) continue;
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    for (const p of data.palettes || []) out.push({ ...p, origin });
+  }
+  return out;
+}
+
+const warmHue = (h) => h >= 20 && h <= 110;          // rouges orangés → jaunes
+const coolHue = (h) => h >= 180 && h <= 300;         // cyans → bleus → indigos
+
+/** Profil d'une rampe de couleurs. */
+function profile(stops) {
+  const o = stops.map((s) => { const c = parseColor(s); if (!c) die(`Couleur illisible : ${s}`); return c.lch; });
+  const L = o.map((x) => x[0]), C = o.map((x) => x[1]), H = o.map((x) => x[2]);
+  const dL = L.slice(1).map((v, i) => v - L[i]);
+  const shape = dL.every((d) => d > 0) ? "montante" : dL.every((d) => d < 0) ? "descendante" : "arche";
+  const iDark = L.indexOf(Math.min(...L)), iLight = L.indexOf(Math.max(...L));
+  const iAccent = C.indexOf(Math.max(...C));
+  const chromatic = o.filter((x) => x[1] > 0.03).map((x) => x[2]);
+  let span = 0;
+  for (let i = 0; i < chromatic.length; i++) for (let j = i + 1; j < chromatic.length; j++) span = Math.max(span, Math.abs(hueDelta(chromatic[i], chromatic[j])));
+  const family = chromatic.length < 2 && Math.max(...C) < 0.03 ? "neutre" : span <= 60 ? "analogue" : span >= 120 ? "opposition" : "intermédiaire";
+  const ends = [o[0], o[o.length - 1]];
+  const tempOpp = ends.every((e) => e[1] > 0.006) && ((warmHue(ends[0][2]) && coolHue(ends[1][2])) || (coolHue(ends[0][2]) && warmHue(ends[1][2])));
+  const darkEnd = o[iDark], lightEnd = o[iLight];
+  const coolShadowWarmLight = darkEnd[1] > 0.006 && lightEnd[1] > 0.006 && coolHue(darkEnd[2]) && warmHue(lightEnd[2]);
+  // pont neutre : un arrêt peu chromatique entre deux familles de teintes opposées
+  let bridge = false;
+  if (family === "opposition") for (let i = 1; i < o.length - 1; i++) if (o[i][1] < 0.04 && Math.abs(hueDelta(o[i - 1][2], o[i + 1][2])) > 90) bridge = true;
+  return {
+    lch: o, L, C, H, shape, family, span,
+    lRange: Math.max(...L) - Math.min(...L),
+    cMax: Math.max(...C), iAccent, iDark, iLight,
+    endChroma: Math.max(o[0][1], o[o.length - 1][1]),
+    endChromaMin: Math.min(o[0][1], o[o.length - 1][1]),
+    innerPeak: iAccent > 0 && iAccent < o.length - 1,
+    tempOpp, coolShadowWarmLight, bridge,
+  };
+}
+
+const q = (arr, p) => { const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
+const pct = (n, d) => `${Math.round((100 * n) / d)} %`;
+
+/** Règles apprises à partir de toute la bibliothèque (départ + utilisateur). */
+function learnRules(lib) {
+  const P = lib.map((p) => profile(p.stops));
+  const n = P.length;
+  const fam = (f) => P.filter((p) => p.family === f).length;
+  const opp = P.filter((p) => p.family === "opposition");
+  return {
+    count: n,
+    chromaMax: { median: q(P.map((p) => p.cMax), 0.5), p90: q(P.map((p) => p.cMax), 0.9), max: Math.max(...P.map((p) => p.cMax)) },
+    endChromaMinMedian: q(P.map((p) => p.endChromaMin), 0.5),
+    oneNeutralEnd: P.filter((p) => p.endChromaMin < 0.03).length,
+    lightnessRange: { p10: q(P.map((p) => p.lRange), 0.1), median: q(P.map((p) => p.lRange), 0.5) },
+    families: { analogue: fam("analogue"), opposition: fam("opposition"), neutre: fam("neutre"), "intermédiaire": fam("intermédiaire") },
+    tempOpposition: P.filter((p) => p.tempOpp || p.coolShadowWarmLight).length,
+    coolShadowWarmLight: P.filter((p) => p.coolShadowWarmLight).length,
+    bridgeInOpposition: { yes: opp.filter((p) => p.bridge).length, of: opp.length },
+    arch: P.filter((p) => p.shape === "arche").length,
+    innerPeak: P.filter((p) => p.innerPeak).length,
+  };
+}
+
+function printRules(r) {
+  const n = r.count;
+  console.log(`Règles apprises sur ${n} palettes\n`);
+  console.log(`1. Chroma retenue : pic médian ${r.chromaMax.median.toFixed(3)}, 90 % sous ${r.chromaMax.p90.toFixed(3)}, jamais au-dessus de ${r.chromaMax.max.toFixed(3)}. Au-delà, on sort du registre de la bibliothèque.`);
+  console.log(`2. Une extrémité calme : ${pct(r.oneNeutralEnd, n)} des palettes ont une extrémité quasi neutre (C < 0.03) ; chroma médiane de l'extrémité la plus calme ${r.endChromaMinMedian.toFixed(3)}.`);
+  console.log(`3. Grande amplitude de clarté : ΔL médian ${r.lightnessRange.median.toFixed(2)} (10 % sous ${r.lightnessRange.p10.toFixed(2)}).`);
+  console.log(`4. Deux familles, rien entre les deux : analogue ${r.families.analogue}, opposition ${r.families.opposition}, neutre ${r.families.neutre}, intermédiaire ${r.families["intermédiaire"]}.`);
+  console.log(`5. Opposition de température entre extrémités : ${pct(r.tempOpposition, n)} des palettes ; ombres froides / lumières chaudes : ${r.coolShadowWarmLight}.`);
+  console.log(`6. Pont neutre dans les oppositions : ${r.bridgeInOpposition.yes} sur ${r.bridgeInOpposition.of} passent par un arrêt presque gris entre les deux teintes.`);
+  console.log(`7. Clarté en arche (le point le plus clair n'est pas une extrémité) : ${pct(r.arch, n)}.`);
+  console.log(`8. Pic de chroma à l'intérieur de la rampe : ${pct(r.innerPeak, n)}.`);
+}
+
+// ---------- Résolution de clarté ----------
+function solveL(H, C, L0, dir, ok, lo = 0.05, hi = 0.98) {
+  for (let k = 0, L = r3(L0); L >= lo && L <= hi; k++, L = r3(L0 + 0.005 * k * dir)) {
+    const c = fitGamut(L, C, H);
+    if (ok(L, c)) return [L, c];
+  }
+  return null;
+}
+const linOf = (L, C, H) => clip(oklchToLin(L, C, H));
+
+/** Teintes de statut éloignées d'au moins 35° de l'accent, dans leur plage sémantique. */
+function statusHues(accentH) {
+  const ranges = { success: [[110, 190]], warning: [[50, 100]], danger: [[0, 40], [340, 355]] };
+  const def = { success: 145, warning: 75, danger: 25 };
+  const out = {};
+  for (const k of Object.keys(def)) {
+    const cands = [];
+    for (const [a, b] of ranges[k]) for (let h = a; h <= b; h += 5) cands.push(h % 360);
+    const dist = (h) => Math.abs(hueDelta(h, accentH));
+    const good = cands.filter((h) => dist(h) >= 35).sort((x, y) => Math.abs(hueDelta(x, def[k])) - Math.abs(hueDelta(y, def[k])));
+    out[k] = good.length ? good[0] : cands.sort((x, y) => dist(y) - dist(x))[0];
+  }
+  return out;
+}
+
+/** Dérive les tokens UI (light + dark) d'une rampe, avec accent éventuellement imposé. */
+function deriveTokens(stops, brand) {
+  const pr = profile(stops);
+  const dark = pr.lch[pr.iDark], light = pr.lch[pr.iLight];
+  let [aL, aC, aH] = pr.lch[pr.iAccent];
+  let accentNote = "arrêt le plus chromatique de la rampe";
+  if (brand) { const b = parseColor(brand); if (!b) die(`Couleur de marque illisible : ${brand}`); [aL, aC, aH] = b.lch; accentNote = "couleur de marque"; }
+  else if (aC < 0.04) { aH = dark[2]; aC = Math.max(aC, 0.03); accentNote = "palette neutre : accent « encre », peu chromatique"; }
+  aC = Math.min(aC, 0.2); aH = Math.round(aH);
+
+  const nLightH = Math.round(light[1] > 0.006 ? light[2] : dark[2]);
+  const nDarkH = Math.round(dark[1] > 0.006 ? dark[2] : light[2]);
+  const tint = (c, lo, hi) => r3(Math.min(hi, Math.max(lo, c)));
+  const lc = tint(light[1] * 0.5, 0.003, 0.01), dc = tint(dark[1] * 0.4, 0.005, 0.016);
+
+  // ----- Light -----
+  const N = (L, C, H) => [L, fitGamut(L, C, H), H];
+  const Ls = { canvas: N(0.985, lc, nLightH), surface: [1, 0, 0], subtle: N(0.955, lc, nLightH), elevated: [1, 0, 0] };
+  const sLin = Object.values(Ls).map((x) => linOf(...x));
+  const minOn = (lin, bgs) => Math.min(...bgs.map((b) => ratio(lin, b)));
+  const T = 4.6, B = 3.05;
+  const textL = (L0) => solveL(nDarkH, dc, L0, -1, (L, c) => minOn(linOf(L, c, nDarkH), sLin) >= T);
+  const tp = N(0.2, dc, nDarkH), ts = textL(0.42), tm = textL(0.52);
+  const ctrl = solveL(nDarkH, dc * 0.8, 0.66, -1, (L, c) => minOn(linOf(L, c, nDarkH), sLin) >= B);
+  const white = linOf(0.99, 0, 0);
+  const acc = solveL(aH, aC, Math.min(aL, 0.62), -1, (L, c) => {
+    const a = linOf(L, c, aH);
+    const subOk = sLin.every((bg) => ratio(a, over(a, 0.1, bg)) >= T);
+    return minOn(a, sLin) >= T && subOk && ratio(white, a) >= T;
+  });
+  if (!acc) die("Impossible de trouver un accent lisible en light mode.");
+  const hovL = r3(Math.max(0.1, acc[0] - 0.06));
+  const hov = [hovL, fitGamut(hovL, acc[1] * 0.9, aH), aH];
+  const sh = statusHues(aH);
+  const stat = (H, C) => solveL(H, C, 0.6, -1, (L, c) => minOn(linOf(L, c, H), sLin) >= T);
+  const lightTokens = {
+    "--bg-canvas": fmt(...Ls.canvas), "--bg-surface": fmt(...Ls.surface), "--bg-surface-subtle": fmt(...Ls.subtle), "--bg-surface-elevated": fmt(...Ls.elevated),
+    "--text-primary": fmt(...tp), "--text-secondary": fmt(ts[0], ts[1], nDarkH), "--text-muted": fmt(tm[0], tm[1], nDarkH),
+    "--border-subtle": fmt(...tp, 0.08), "--border-default": fmt(...tp, 0.14), "--border-strong": fmt(...tp, 0.24),
+    "--border-control": fmt(ctrl[0], ctrl[1], nDarkH),
+    "--accent-solid": fmt(acc[0], acc[1], aH), "--accent-hover": fmt(...hov), "--accent-subtle": fmt(acc[0], acc[1], aH, 0.1), "--text-on-accent": fmt(0.99, 0, 0),
+  };
+  for (const [k, C] of [["success", 0.14], ["warning", 0.12], ["danger", 0.19]]) { const s = stat(sh[k], C); lightTokens[`--status-${k}`] = fmt(s[0], s[1], sh[k]); }
+
+  // ----- Dark -----
+  const Ds = { canvas: N(0.14, dc, nDarkH), surface: N(0.17, r3(dc * 1.1), nDarkH), subtle: N(0.2, r3(dc * 1.2), nDarkH), elevated: N(0.23, r3(dc * 1.2), nDarkH) };
+  const dLin = Object.values(Ds).map((x) => linOf(...x));
+  const lcd = tint(light[1] * 0.3, 0.003, 0.01);
+  const dText = (L0) => solveL(nLightH, lcd, L0, 1, (L, c) => minOn(linOf(L, c, nLightH), dLin) >= T);
+  const dtp = N(0.96, lcd, nLightH), dts = dText(0.76), dtm = dText(0.62);
+  const dctrl = solveL(nDarkH, dc, 0.5, 1, (L, c) => minOn(linOf(L, c, nDarkH), dLin) >= B);
+  const onAcc = [0.16, r3(Math.min(dc, 0.01)), nDarkH];
+  const dacc = solveL(aH, aC * 0.8, 0.62, 1, (L, c) => {
+    const a = linOf(L, c, aH);
+    const subOk = dLin.every((bg) => ratio(a, over(a, 0.15, bg)) >= T);
+    return minOn(a, dLin) >= T && subOk && ratio(linOf(...onAcc), a) >= T;
+  });
+  if (!dacc) die("Impossible de trouver un accent lisible en dark mode.");
+  const dhovL = r3(Math.min(0.95, dacc[0] + 0.06));
+  const dstat = (H, C) => solveL(H, C, 0.6, 1, (L, c) => minOn(linOf(L, c, H), dLin) >= T);
+  const darkTokens = {
+    "--bg-canvas": fmt(...Ds.canvas), "--bg-surface": fmt(...Ds.surface), "--bg-surface-subtle": fmt(...Ds.subtle), "--bg-surface-elevated": fmt(...Ds.elevated),
+    "--text-primary": fmt(...dtp), "--text-secondary": fmt(dts[0], dts[1], nLightH), "--text-muted": fmt(dtm[0], dtm[1], nLightH),
+    "--border-subtle": fmt(0.98, 0, 0, 0.08), "--border-default": fmt(0.98, 0, 0, 0.14), "--border-strong": fmt(0.98, 0, 0, 0.22),
+    "--border-control": fmt(dctrl[0], dctrl[1], nDarkH),
+    "--accent-solid": fmt(dacc[0], dacc[1], aH), "--accent-hover": fmt(dhovL, fitGamut(dhovL, dacc[1] * 0.8, aH), aH), "--accent-subtle": fmt(dacc[0], dacc[1], aH, 0.15), "--text-on-accent": fmt(...onAcc),
+  };
+  for (const [k, C] of [["success", 0.15], ["warning", 0.13], ["danger", 0.17]]) { const s = dstat(sh[k], C); darkTokens[`--status-${k}`] = fmt(s[0], s[1], sh[k]); }
+
+  // Accent secondaire (rare) : arrêt chromatique de température opposée, pour les palettes « opposition ».
+  let highlight = null;
+  if (pr.family === "opposition") {
+    const cand = pr.lch.map((x, i) => ({ x, i })).filter(({ x }) => x[1] > 0.04 && Math.abs(hueDelta(x[2], aH)) >= 90).sort((a, b) => b.x[1] - a.x[1])[0];
+    if (cand) highlight = { light: fmt(...cand.x), hue: Math.round(cand.x[2]) };
+  }
+  return { profile: pr, light: lightTokens, dark: darkTokens, accentNote, highlight };
+}
+
+function gradientCss(id, stops, family) {
+  const space = family === "opposition" ? "oklab" : "oklch";
+  const list = stops.map((s, i) => `${s} ${Math.round((100 * i) / (stops.length - 1))}%`).join(", ");
+  return `--gradient-${id}: linear-gradient(180deg in ${space}, ${list});`;
+}
+
+/** Dégradé à paliers (pour l'effet contour-bands). */
+function bandedCss(id, stops, bands = 12) {
+  const lins = stops.map((s) => clip(parseColor(s).lin));
+  const at = (t) => {
+    const x = t * (lins.length - 1), i = Math.min(lins.length - 2, Math.floor(x)), f = x - i;
+    return linToHex(lins[i].map((v, k) => v + (lins[i + 1][k] - v) * f));
+  };
+  const parts = [];
+  for (let b = 0; b < bands; b++) {
+    const c = at((b + 0.5) / bands), a = ((100 * b) / bands).toFixed(1), z = ((100 * (b + 1)) / bands).toFixed(1);
+    parts.push(`${c} ${a}% ${z}%`);
+  }
+  return `--gradient-${id}-banded: linear-gradient(180deg, ${parts.join(", ")});`;
+}
+
+function effectInfo(p) {
+  const t = p.effect?.type;
+  if (!t) return { cls: null, note: "aucun effet" };
+  if (CSS_EFFECTS.includes(t)) return { cls: `fx-${t}`, note: `.fx .fx-${t}` };
+  const fb = CANVAS_FALLBACK[t];
+  return { cls: fb ? `fx-${fb}` : null, note: `« ${t} » demande un canvas ; équivalent CSS le plus proche : .fx-${fb}` };
+}
+
+function tokensBlock(t) {
+  return Object.entries(t).map(([k, v]) => `  ${k}: ${v};`).join("\n");
+}
+
+function verify(tok) {
+  const log = [];
+  const f = checkTokens("Light", tok.light, (s) => log.push(s)) + checkTokens("Dark", tok.dark, (s) => log.push(s));
+  return { failures: f, log };
+}
+
+function getStops(lib) {
+  if (args.id) { const p = lib.find((x) => x.id === args.id); if (!p) die(`Palette inconnue : ${args.id}`); return p; }
+  if (args.stops) return { id: args.name ? slug(args.name) : "custom", name: args.name || "Personnalisée", stops: String(args.stops).split(",").map((s) => s.trim()) };
+  die("Donner --id ou --stops.");
+}
+const slug = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** Classement des palettes pour une marque donnée. */
+function rank(lib, brand) {
+  const b = brand ? parseColor(brand) : null;
+  return lib.map((p) => {
+    const pr = profile(p.stops);
+    let score = 0;
+    if (b) {
+      const bh = b.lch[2];
+      const dist = Math.min(...pr.lch.filter((x) => x[1] > 0.03).map((x) => Math.abs(hueDelta(x[2], bh))), 180);
+      score = dist; // plus petit = la marque « appartient » déjà à la palette
+    }
+    return { p, pr, score };
+  }).sort((x, y) => x.score - y.score);
+}
+
+/** Choisit n palettes variées : une par famille d'abord. */
+function diverse(ranked, n, hasBrand) {
+  const out = [];
+  const take = (r) => { if (r && !out.includes(r) && out.length < n) out.push(r); };
+  // Avec une marque, seules les palettes qui contiennent déjà une teinte proche (≤ 45°) passent en priorité.
+  const pool = hasBrand ? ranked.filter((r) => r.score <= 45) : ranked;
+  for (const fam of ["analogue", "opposition", "neutre"]) take(pool.find((r) => r.pr.family === fam && !out.some((o) => o.pr.family === fam)));
+  for (const r of pool) take(r);
+  for (const r of ranked) take(r);
+  return hasBrand ? out.sort((a, b) => a.score - b.score) : out;
+}
+
+// ---------- Aperçu HTML ----------
+function previewHtml(items, current) {
+  const css = existsSync(EFFECTS_CSS) ? readFileSync(EFFECTS_CSS, "utf8") : "";
+  const card = (title, tok, mode) => {
+    const vars = Object.entries(tok).map(([k, v]) => `${k}:${v}`).join(";");
+    return `<div class="mock" style="${vars}"><p class="mode">${mode}</p>
+<h4>${title}</h4><p class="t2">Texte secondaire lisible sur toutes les surfaces.</p><p class="t3">Métadonnée · il y a 2 min</p>
+<div class="row"><button class="btn">Action principale</button><button class="btn2">Secondaire</button></div>
+<div class="row"><span class="badge" style="color:var(--status-success)">● Succès</span><span class="badge" style="color:var(--status-warning)">● Attention</span><span class="badge" style="color:var(--status-danger)">● Erreur</span></div>
+<label>Champ<input value="Valeur saisie"></label></div>`;
+  };
+  const cols = items.map((it) => {
+    const sw = it.stops.map((s) => `<span style="background:${s}" title="${s}"></span>`).join("");
+    const src = it.effect?.type === "contour-bands" ? bandedCss(it.id, it.stops) : it.gradient;
+    const grad = src.replace(/^--gradient-[\w-]+: /, "").replace(/;$/, "");
+    const darkInk = it.profile.L[0] > 0.7 ? " fx--ink-dark" : "";
+    const fx = it.fx.cls ? `fx ${it.fx.cls}${darkInk}` : "fx";
+    return `<article><header><h3>${it.name}</h3><p>${it.label}</p></header>
+<div class="${fx} hero" style="--fx-gradient:${grad}"><span>${it.name}</span></div>
+<div class="sw">${sw}</div>
+<p class="meta">Famille : ${it.profile.family} · ${it.fx.note}${it.highlight ? ` · accent secondaire rare : ${it.highlight.light}` : ""}</p>
+${card(it.name, it.light, "Light")}${card(it.name, it.dark, "Dark")}
+<p class="meta ${it.check.failures ? "ko" : "ok"}">${it.check.failures ? `${it.check.failures} échec(s) de contraste` : "Contrastes vérifiés : tout passe"}</p></article>`;
+  }).join("\n");
+  return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exploration DA — Design Kit</title><style>
+${css}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f4f4f5;color:#18181b;padding:24px}
+h1{font-size:20px;margin:0 0 4px}.intro{color:#52525b;margin:0 0 24px;max-width:70ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}
+article{background:#fff;border-radius:12px;padding:16px;border:1px solid #e4e4e7}
+header h3{margin:0;font-size:16px}header p{margin:0 0 12px;color:#71717a;font-size:13px}
+.hero{height:180px;border-radius:8px;display:flex;align-items:end;padding:12px}
+.hero span{font-weight:600;font-size:22px;letter-spacing:-.02em;color:#fff;text-shadow:0 1px 12px rgb(0 0 0/.35)}
+.sw{display:flex;height:20px;margin:8px 0;border-radius:4px;overflow:hidden}.sw span{flex:1}
+.meta{font-size:12px;color:#52525b;margin:6px 0}.ok{color:#15803d}.ko{color:#b91c1c}
+.mock{background:var(--bg-canvas);color:var(--text-primary);border-radius:8px;padding:14px;margin-top:10px;border:1px solid var(--border-default)}
+.mock .mode{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
+.mock h4{margin:4px 0;font-size:17px;letter-spacing:-.02em}.t2{color:var(--text-secondary);margin:0}.t3{color:var(--text-muted);font-size:13px;margin:2px 0 10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.btn{background:var(--accent-solid);color:var(--text-on-accent);border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600}
+.btn2{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-strong);border-radius:8px;padding:8px 14px;font:inherit}
+.badge{font-size:13px;background:var(--bg-surface-subtle);border-radius:6px;padding:2px 8px}
+label{display:block;font-size:13px;color:var(--text-secondary)}input{display:block;width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid var(--border-control);background:var(--bg-surface);color:var(--text-primary);font:inherit}
+</style></head><body><h1>Exploration DA</h1>
+<p class="intro">${current ? "La première colonne montre la palette actuelle du projet. " : ""}Les autres sont des propositions dérivées de la bibliothèque. Les contrastes de chaque proposition sont calculés, pas estimés. Rien n'est appliqué tant que tu n'as pas choisi.</p>
+<div class="grid">${current || ""}${cols}</div></body></html>`;
+}
+
+function currentColumn(file) {
+  const { light, dark } = lightDark(readFileSync(file, "utf8"));
+  const card = (tok, mode) => `<div class="mock" style="${Object.entries(tok).map(([k, v]) => `${k}:${v}`).join(";")}"><p class="mode">${mode}</p><h4>Actuel</h4><p class="t2">Texte secondaire lisible sur toutes les surfaces.</p><p class="t3">Métadonnée · il y a 2 min</p><div class="row"><button class="btn">Action principale</button><button class="btn2">Secondaire</button></div><div class="row"><span class="badge" style="color:var(--status-success)">● Succès</span><span class="badge" style="color:var(--status-warning)">● Attention</span><span class="badge" style="color:var(--status-danger)">● Erreur</span></div><label>Champ<input value="Valeur saisie"></label></div>`;
+  const log = [];
+  const f = checkTokens("Light", light, (s) => log.push(s)) + (dark ? checkTokens("Dark", dark, (s) => log.push(s)) : 0);
+  return `<article><header><h3>Palette actuelle</h3><p>${file}</p></header>${card(light, "Light")}${dark ? card(dark, "Dark") : ""}<p class="meta ${f ? "ko" : "ok"}">${f ? `${f} échec(s) de contraste` : "Contrastes : tout passe"}</p></article>`;
+}
+
+// ---------- Commandes ----------
+const lib = loadLibrary();
+
+if (cmd === "rules") {
+  const r = learnRules(lib);
+  if (args.json) console.log(JSON.stringify(r, null, 2)); else printRules(r);
+} else if (cmd === "analyse") {
+  const r = learnRules(lib);
+  let stops;
+  if (args.design) {
+    const { light } = lightDark(readFileSync(args.design, "utf8"));
+    stops = ["--text-primary", "--text-secondary", "--accent-solid", "--bg-surface-subtle", "--bg-canvas"].map((k) => light[k]).filter(Boolean);
+    if (stops.length < 3) die("DESIGN.md : tokens insuffisants pour l'analyse.");
+    console.log(`Rampe reconstituée depuis DESIGN.md (texte → accent → fonds) : ${stops.join(" · ")}\n`);
+  } else if (args.stops) stops = String(args.stops).split(",").map((s) => s.trim());
+  else die("Donner --stops ou --design.");
+  const p = profile(stops);
+  console.log(`Famille : ${p.family} (écart de teinte ${p.span.toFixed(0)}°) · forme : ${p.shape} · ΔL ${p.lRange.toFixed(2)} · chroma max ${p.cMax.toFixed(3)}\n`);
+  const notes = [];
+  if (p.cMax > r.chromaMax.max) notes.push(`Chroma ${p.cMax.toFixed(3)} : plus vif que toute la bibliothèque (max ${r.chromaMax.max.toFixed(3)}). Ce n'est pas une erreur pour un accent d'app, mais pour un rendu plus éditorial, viser C entre ${r.chromaMax.median.toFixed(2)} et ${r.chromaMax.p90.toFixed(2)}.`);
+  else if (p.cMax > r.chromaMax.p90) notes.push(`Chroma ${p.cMax.toFixed(3)} dans les 10 % les plus vifs de la bibliothèque : acceptable pour un accent rare, pas pour des surfaces.`);
+  if (p.family === "intermédiaire") notes.push(`Écart de teinte de ${p.span.toFixed(0)}° : zone que la bibliothèque évite (ni analogue ≤ 60°, ni opposition ≥ 120°). Rapprocher les teintes ou assumer une vraie opposition.`);
+  if (p.family === "opposition" && !p.bridge && stops.length >= 4) notes.push("Opposition sans pont neutre : le milieu du dégradé risque d'être boueux. Insérer un arrêt presque gris, ou interpoler en oklab.");
+  if (p.lRange < r.lightnessRange.p10) notes.push(`Amplitude de clarté faible (ΔL ${p.lRange.toFixed(2)}) : hiérarchie plate.`);
+  if (p.endChromaMin > 0.05 && p.family !== "neutre") notes.push(`Les deux extrémités sont saturées : ${pct(r.oneNeutralEnd, r.count)} de la bibliothèque garde une extrémité quasi neutre.`);
+  if (p.family === "neutre") notes.push("Palette neutre : la bibliothèque compense par une texture (grain, lignes) ou un accent « encre ».");
+  if (!p.tempOpp && !p.coolShadowWarmLight && p.family !== "neutre") notes.push(`Pas d'opposition de température (présente dans ${pct(r.tempOpposition, r.count)} de la bibliothèque) : piste d'amélioration — neutres d'ombre plus froids, fonds clairs plus chauds, ou l'inverse.`);
+  console.log(notes.length ? notes.map((n) => `- ${n}`).join("\n") : "- Conforme aux règles de la bibliothèque.");
+} else if (cmd === "suggest") {
+  const n = +(args.n || 3);
+  const picks = diverse(rank(lib, args.brand), n, !!args.brand);
+  const res = picks.map(({ p, pr }) => ({ id: p.id, name: p.name, origin: p.origin, family: pr.family, stops: p.stops, effect: p.effect?.type || null }));
+  if (args.json) console.log(JSON.stringify(res, null, 2));
+  else res.forEach((r) => console.log(`${r.id.padEnd(18)} ${r.family.padEnd(13)} ${r.origin.padEnd(5)} ${r.stops.join(" ")}  ${r.effect || ""}`));
+} else if (cmd === "tokens") {
+  const p = getStops(lib);
+  const tok = deriveTokens(p.stops, args.brand);
+  const chk = verify(tok);
+  const fx = effectInfo(p);
+  console.log(`/* ${p.name} — famille ${tok.profile.family} ; accent : ${tok.accentNote} */`);
+  console.log(`:root {\n${tokensBlock(tok.light)}\n}\n\n.dark {\n${tokensBlock(tok.dark)}\n}\n`);
+  console.log(`/* Dégradé signature (surfaces décoratives uniquement) */\n:root {\n  ${gradientCss(p.id, p.stops, tok.profile.family)}\n  ${bandedCss(p.id, p.stops)}\n}`);
+  console.log(`/* Effet : ${fx.note} */`);
+  if (tok.highlight) console.log(`/* Accent secondaire rare (badges, mise en avant) : ${tok.highlight.light} — à vérifier avant usage en texte */`);
+  console.log(chk.failures ? `\n/* ${chk.failures} ÉCHEC(S) :\n${chk.log.filter((l) => l.includes("✗") || l.startsWith("Teintes") || l.startsWith("HORS")).join("\n")}\n*/` : "\n/* Contrastes vérifiés (light + dark) : tout passe. */");
+  process.exit(chk.failures ? 1 : 0);
+} else if (cmd === "preview") {
+  if (!args.out) die("Donner --out <fichier.html>.");
+  let chosen;
+  if (args.ids) chosen = String(args.ids).split(",").map((id) => { const p = lib.find((x) => x.id === id.trim()); if (!p) die(`Palette inconnue : ${id}`); return p; });
+  else chosen = diverse(rank(lib, args.brand), +(args.n || 3), !!args.brand).map((r) => r.p);
+  const items = chosen.map((p) => {
+    const tok = deriveTokens(p.stops, args.brand);
+    return { ...p, ...tok, label: args.brand ? `Structure « ${p.name} », accent = ta marque` : `Palette « ${p.name} »`, gradient: gradientCss(p.id, p.stops, tok.profile.family), fx: effectInfo(p), check: verify(tok) };
+  });
+  mkdirSync(dirname(args.out), { recursive: true });
+  writeFileSync(args.out, previewHtml(items, args.current ? currentColumn(args.current) : ""));
+  console.log(`Aperçu écrit : ${args.out}`);
+  items.forEach((it) => console.log(`- ${it.id} : ${it.check.failures ? `${it.check.failures} échec(s)` : "contrastes OK"}`));
+} else if (cmd === "add") {
+  if (!args.lib.length) die("Donner --lib <fichier.json> (bibliothèque utilisateur).");
+  if (!args.name || !args.stops) die("Donner --name et --stops.");
+  const stops = String(args.stops).split(",").map((s) => s.trim());
+  if (stops.length < 2 || stops.length > 9) die("Entre 2 et 9 arrêts.");
+  stops.forEach((s) => { if (!parseColor(s)) die(`Couleur illisible : ${s}`); });
+  const file = args.lib[args.lib.length - 1];
+  const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { version: 1, palettes: [] };
+  const id = slug(args.name);
+  if (lib.some((p) => p.id === id)) die(`Une palette « ${id} » existe déjà.`);
+  const entry = { id, name: args.name, stops: stops.map((s) => (s.startsWith("#") ? s.toUpperCase() : s)) };
+  if (args.effect) entry.effect = { type: args.effect, params: {} };
+  if (args.tags) entry.tags = String(args.tags).split(",").map((t) => t.trim());
+  if (args.source) entry.source = args.source;
+  data.palettes.push(entry);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+  const pr = profile(entry.stops);
+  console.log(`Ajoutée à ${file} : ${id} (famille ${pr.family}, ${data.palettes.length} palette(s) utilisateur).`);
+} else {
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 13).join("\n").replace(/^\/\/ ?/gm, ""));
+  process.exit(cmd ? 2 : 0);
+}

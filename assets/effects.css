@@ -1,0 +1,180 @@
+/* ==========================================================================
+   Design Kit — effets de texture sur dégradé (CSS natif, sans JS)
+
+   Principe tiré de la bibliothèque de palettes :
+   - la texture ne fait varier que la CLARTÉ de la couleur sous-jacente,
+     elle n'ajoute aucune teinte (sauf `crt-scanlines`, volontairement) ;
+   - elle s'estompe aux deux extrémités (fondu) ;
+   - cellule de 5 à 18 px.
+
+   Usage :
+     <section class="fx fx-hatching" style="--fx-gradient: var(--gradient-indigo-hour)">…</section>
+
+   Variables :
+     --fx-gradient  fond (dégradé ou couleur)       requis
+     --fx-ink       couleur des marques             défaut : blanc translucide
+     --fx-size      taille de la cellule            défaut : propre à l'effet
+     --fx-fade      masque de fondu                 défaut : 10 % en haut et en bas
+     --fx-blend     mode de fusion                  défaut : soft-light
+   Encre sombre pour les fonds clairs : ajouter la classe .fx--ink-dark
+   ========================================================================== */
+
+.fx {
+  --fx-ink: oklch(1 0 0 / 0.55);
+  --fx-blend: soft-light;
+  --fx-fade: linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+  position: relative;
+  isolation: isolate;
+  background: var(--fx-gradient, var(--bg-surface-subtle));
+}
+.fx--ink-dark { --fx-ink: oklch(0 0 0 / 0.45); }
+
+.fx::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--fx-ink);
+  mix-blend-mode: var(--fx-blend);
+  /* Ordre des couches : fondu en haut, puis les couches du motif.
+     Les couches du motif s'additionnent, puis le fondu les découpe. */
+  -webkit-mask-image: var(--fx-fade), var(--fx-shape);
+  mask-image: var(--fx-fade), var(--fx-shape);
+  -webkit-mask-size: var(--fx-mask-size, 100% 100%, var(--fx-size) var(--fx-size-y, var(--fx-size)));
+  mask-size: var(--fx-mask-size, 100% 100%, var(--fx-size) var(--fx-size-y, var(--fx-size)));
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
+  -webkit-mask-composite: source-in, source-over, source-over, source-over;
+  mask-composite: intersect, add, add, add;
+}
+.fx > * { position: relative; }
+
+/* ---------- Lignes ---------- */
+
+.fx-hatching {
+  --fx-size: 100%;
+  --fx-period: 11px;
+  --fx-shape: repeating-linear-gradient(135deg, #000 0 1.5px, transparent 1.5px var(--fx-period));
+}
+.fx-engraving {
+  --fx-size: 100%;
+  --fx-period: 9px;
+  --fx-shape:
+    repeating-linear-gradient(45deg, #000 0 1px, transparent 1px var(--fx-period)),
+    repeating-linear-gradient(135deg, #000 0 0.6px, transparent 0.6px var(--fx-period)),
+    repeating-linear-gradient(90deg, #000 0 0.5px, transparent 0.5px calc(var(--fx-period) * 2));
+}
+.fx-crt-scanlines {
+  --fx-size: 6px;
+  --fx-blend: overlay;
+  --fx-ink: oklch(0 0 0 / 0.35);
+  --fx-shape: linear-gradient(to bottom, #000 0 2px, transparent 2px 3px, #000 3px 5px, transparent 5px);
+}
+.fx-crt-scanlines::before {
+  /* triade RGB, à peine visible */
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.08;
+  mix-blend-mode: overlay;
+  background: repeating-linear-gradient(90deg, #f00 0 6px, #0f0 6px 12px, #00f 12px 18px);
+  -webkit-mask: var(--fx-fade);
+  mask: var(--fx-fade);
+}
+.fx-fluted-glass {
+  --fx-size: 14px;
+  --fx-blend: overlay;
+  --fx-ink: oklch(1 0 0 / 0.5);
+  --fx-shape: linear-gradient(to right, transparent 0%, #000 35%, transparent 60%, transparent 100%);
+}
+.fx-fluted-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 11px, oklch(0 0 0 / 0.35) 11px 14px);
+  mix-blend-mode: multiply;
+  -webkit-mask: var(--fx-fade);
+  mask: var(--fx-fade);
+}
+.fx-wave-lines {
+  --fx-size: 56px;
+  --fx-size-y: 14px;
+  --fx-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='14'%3E%3Cpath d='M0 7 Q14 1 28 7 T56 7' fill='none' stroke='%23000' stroke-width='1.2'/%3E%3C/svg%3E");
+}
+.fx-flow-lines {
+  --fx-size: 240px;
+  --fx-size-y: 12px;
+  --fx-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='12'%3E%3Cpath d='M0 6 C20 4 40 8 60 6 S100 3 120 6 S170 9 190 5 S230 6 240 6' fill='none' stroke='%23000' stroke-width='1'/%3E%3C/svg%3E");
+}
+
+/* ---------- Trames de points ---------- */
+
+.fx-halftone {
+  --fx-size: 14px;
+  --fx-mask-size: 100% 100%, 14px 14px, 14px 14px;
+  --fx-shape:
+    radial-gradient(circle at 25% 25%, #000 0 22%, transparent 24%),
+    radial-gradient(circle at 75% 75%, #000 0 22%, transparent 24%);
+}
+.fx-ring-halftone {
+  --fx-size: 13px;
+  --fx-shape: radial-gradient(circle, transparent 0 22%, #000 24% 36%, transparent 38%);
+}
+.fx-led-matrix {
+  --fx-size: 13px;
+  --fx-shape: radial-gradient(circle, #000 0 30%, transparent 33%);
+}
+.fx-hex-dots {
+  --fx-size: 13px;
+  --fx-size-y: 22.5px;
+  --fx-mask-size: 100% 100%, 13px 22.5px, 13px 22.5px, 13px 22.5px;
+  --fx-shape:
+    radial-gradient(circle at 50% 25%, #000 0 4.5px, transparent 5px),
+    radial-gradient(circle at 0% 75%, #000 0 4.5px, transparent 5px),
+    radial-gradient(circle at 100% 75%, #000 0 4.5px, transparent 5px);
+}
+.fx-diamond-dots {
+  --fx-size: 13px;
+  --fx-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13'%3E%3Cpath d='M6.5 3 L10 6.5 L6.5 10 L3 6.5Z'/%3E%3C/svg%3E");
+}
+.fx-triangle-dots {
+  --fx-size: 18px;
+  --fx-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Cpath d='M4.5 2 L8 8 L1 8Z M13.5 11 L17 17 L10 17Z'/%3E%3C/svg%3E");
+}
+
+/* ---------- Grain ---------- */
+
+.fx-film-grain {
+  --fx-size: 160px;
+  --fx-blend: overlay;
+  --fx-ink: oklch(1 0 0 / 0.5);
+  --fx-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.fx-mezzotint {
+  --fx-size: 200px;
+  --fx-ink: oklch(1 0 0 / 0.6);
+  --fx-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.35' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='discrete' tableValues='0 0 0 1 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23m)'/%3E%3C/svg%3E");
+}
+
+/* ---------- Bandes de contour ----------
+   Utiliser la variante « banded » générée par palette.mjs (dégradé à paliers),
+   avec un trait clair entre les bandes. */
+.fx-contour-bands {
+  --fx-size: 100%;
+  --fx-size-y: 100%;
+  --fx-shape: linear-gradient(#000, #000);
+  --fx-ink: transparent;
+}
+
+/* ---------- Accessibilité et impression ---------- */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active), print {
+  .fx::before,
+  .fx::after { display: none; }
+}

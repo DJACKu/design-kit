@@ -8,8 +8,10 @@ Il contient :
 | :--- | :--- | :--- |
 | Skill | `/design-kit:init` | Crée le `DESIGN.md` du projet (identité, tokens OKLCH, règles) et branche le `CLAUDE.md`. Projet neuf ou existant. |
 | Skill | `/design-kit:ui-audit` | Audit d'interface en 5 modules (typo, couleurs, layout, polish, motion), score /100, plan P0/P1/P2. Se déclenche aussi tout seul quand tu demandes un audit. |
+| Skill | `/design-kit:explore` | *Optionnel.* Exploration DA couleur : compare ta palette à une bibliothèque de palettes, propose des variantes ou une refonte avec dégradé signature et texture, dans un aperçu HTML aux contrastes vérifiés. |
 | Agents | `design-kit:chief-of-staff` et 4 spécialistes | Équipe design (UX, design system, UI, QA) pour les gros chantiers multi-écrans. |
-| Script | `scripts/contrast.mjs` | Mesure les contrastes WCAG, le gamut sRGB et l'écart de teinte des tokens. Utilisé par les skills. |
+| Scripts | `scripts/contrast.mjs`, `scripts/palette.mjs` | Mesure des contrastes, du gamut et des écarts de teinte ; règles apprises, suggestions, tokens vérifiés et aperçu des palettes. Utilisés par les skills. |
+| Styles | `assets/effects.css` | 15 textures en CSS natif (hachures, trames, grain, lignes, bandes) pour un dégradé signature. |
 
 ## Installation
 
@@ -49,6 +51,17 @@ Redémarre Claude Code (ou tape `/reload-plugins`) pour que le plugin soit pris 
 3. Corrige lot par lot (P0, puis P1, puis P2) en testant entre chaque.
 
 Tu peux aussi lancer l'audit sans `DESIGN.md` : le skill le signalera et proposera `/design-kit:init`.
+
+## Aller plus loin sur les couleurs (optionnel)
+
+Une fois `DESIGN.md` en place, tape `/design-kit:explore`. Claude :
+
+1. compare ta palette aux règles apprises sur une bibliothèque de palettes (chroma, température, familles de teintes…) ;
+2. te demande le niveau voulu : **Ajuster** (garder ta DA), **Variantes** (garder ta couleur de marque, changer le reste) ou **Refonte DA** (dégradé signature + texture) ;
+3. génère un aperçu HTML avec ta palette actuelle et 3 propositions, en light et en dark, contrastes calculés ;
+4. n'écrit rien dans ton projet avant que tu aies choisi.
+
+La bibliothèque de départ contient 20 dégradés. **Ajoute les tiens** : donne des codes hex ou une image (moodboard, capture, photo) et demande à Claude de l'ajouter à ta bibliothèque. Elle est stockée dans ton dossier de données du plugin et survit aux mises à jour ; pour la partager avec une équipe, enregistre-la dans `design/palettes.json` du projet. Les règles et les suggestions sont recalculées avec tes palettes.
 
 ## Gros chantier (nouvelle app multi-écrans, refonte de parcours)
 
