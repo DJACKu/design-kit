@@ -636,6 +636,16 @@ if (cmd === "rules") {
     for (const x of far) if (brk.length < (args.brand ? 2 : 3) && !brk.includes(x.p)) brk.push(x.p);
   }
   const notes = args.notes ? JSON.parse(readFileSync(args.notes, "utf8")) : {};
+  // Créations : palettes composées pour ce projet, hors bibliothèque.
+  //   --custom creations.json  →  [{ "id", "name", "stops": ["#…", "oklch(…)", …], "group": "fidele" | "rupture", "effect": "<type>" }]
+  if (args.custom) {
+    for (const c of JSON.parse(readFileSync(args.custom, "utf8"))) {
+      if (!c.name || !Array.isArray(c.stops) || c.stops.length < 3) die(`Création invalide (nom et au moins 3 arrêts) : ${JSON.stringify(c).slice(0, 80)}`);
+      c.stops.forEach((s) => { if (!parseColor(s)) die(`Couleur illisible dans « ${c.name} » : ${s}`); });
+      const p = { id: c.id || slug(c.name), name: c.name, stops: c.stops, effect: c.effect ? { type: c.effect } : undefined, origin: "création", custom: true };
+      (c.group === "fidele" ? keep : brk).push(p);
+    }
+  }
   // Teinte cible d'une rupture : dans les teintes du métier, la plus éloignée de la DA actuelle et des ruptures déjà choisies.
   const used = [...cur];
   const ruptureHue = (pr) => {
@@ -654,14 +664,16 @@ if (cmd === "rules") {
     if (type) {
       const pr0 = profile(p.stops);
       const ti = brk.indexOf(p);
-      const target = brand ? parseColor(brand).lch[2] : (args._targets && ti > -1 && args._targets[ti] !== undefined ? args._targets[ti] : ruptureHue(pr0));
+      // Une création est déjà pensée pour le projet : on ne fait pas tourner ses teintes, on la borne seulement au type.
+      const target = brand ? parseColor(brand).lch[2] : p.custom ? null : (args._targets && ti > -1 && args._targets[ti] !== undefined ? args._targets[ti] : ruptureHue(pr0));
       const ad = adaptRamp(p.stops, type, target, brand ? 45 : 30);
       stops = ad.stops;
       adaptNote = `adaptée au type « ${type.name} » : teinte ${ad.rot >= 0 ? "+" : ""}${ad.rot}°, clarté ${ad.lTo.map((x) => x.toFixed(2)).join("–")}`;
     }
     const tok = deriveTokens(stops, brand, type);
-    const label = (brand ? `Structure « ${p.name} », accent = ta couleur de marque` : `Rupture : structure « ${p.name} », nouvelle direction`) + (adaptNote ? ` — ${adaptNote}` : "");
-    return { ...p, stops, sourceStops: type ? p.stops : null, ...tok, label, gradient: gradientCss(p.id, stops, tok.profile.family), fx: effectInfo(p, type), check: verify(tok) };
+    const label = (p.custom ? `Création pour ce projet${brand ? ", accent = ta couleur de marque" : ""}`
+      : brand ? `Structure « ${p.name} », accent = ta couleur de marque` : `Rupture : structure « ${p.name} », nouvelle direction`) + (adaptNote ? ` — ${adaptNote}` : "");
+    return { ...p, stops, sourceStops: type && !p.custom ? p.stops : null, ...tok, label, gradient: gradientCss(p.id, stops, tok.profile.family), fx: effectInfo(p, type), check: verify(tok) };
   };
   const kItems = keep.map((p) => build(p, args.brand)), bItems = brk.map((p) => build(p, null));
   let darkFirst = !!args["dark-first"];
